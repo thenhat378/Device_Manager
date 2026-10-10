@@ -745,7 +745,11 @@ do_khan_cap: "Chưa xác định"`;
 
       const resData: any = await response.json();
       if (!resData.ok) {
-        return res.status(400).json({ error: resData.description || 'Lỗi từ Telegram API' });
+        let desc = resData.description || 'Lỗi từ Telegram API';
+        if (desc.includes('chat not found')) {
+          desc = `Lỗi "chat not found": Bot chưa tìm thấy cuộc trò chuyện với Chat ID "${targetChatId}". Hãy mở Telegram, tìm bot @hotrogiangday_bot và ấn nút START (hoặc gửi tin nhắn bất kỳ cho bot / thêm bot vào nhóm) trước khi nhận thông báo.`;
+        }
+        return res.status(400).json({ error: desc });
       }
 
       res.json({ success: true, result: resData.result });

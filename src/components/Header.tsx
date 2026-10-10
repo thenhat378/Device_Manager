@@ -1,25 +1,19 @@
-import React from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { User, UserRole } from '../types';
 import { DUELogo } from './DUELogo';
 import { 
-  Wrench, 
-  BarChart3, 
-  Workflow, 
   Camera, 
-  UserCheck, 
   LogOut, 
-  Layers, 
-  Building, 
   Bell, 
-  ArrowLeftRight, 
-  Users, 
   Download, 
-  ClipboardList, 
   Menu,
-  Bot,
-  Phone,
-  Send
+  Bot, 
+  Send,
+  Palette,
+  Check
 } from 'lucide-react';
+
+export type HeaderTheme = 'white' | 'blue' | 'sky';
 
 interface HeaderProps {
   currentUser: User | null;
@@ -52,8 +46,105 @@ export const Header: React.FC<HeaderProps> = ({
   telegramChatId,
   onOpenTelegramConfig
 }) => {
+  // Theme state: default to 'white' (bright, high-contrast, clean)
+  const [headerTheme, setHeaderTheme] = useState<HeaderTheme>(() => {
+    try {
+      const saved = localStorage.getItem('due_header_theme');
+      if (saved === 'white' || saved === 'blue' || saved === 'sky') return saved;
+      return 'white';
+    } catch {
+      return 'white';
+    }
+  });
+
+  const [isThemeMenuOpen, setIsThemeMenuOpen] = useState(false);
+  const themeMenuRef = useRef<HTMLDivElement>(null);
+
+  // Sync theme changes to localStorage
+  const handleSelectTheme = (theme: HeaderTheme) => {
+    setHeaderTheme(theme);
+    try {
+      localStorage.setItem('due_header_theme', theme);
+    } catch {
+      // Ignore storage errors
+    }
+    setIsThemeMenuOpen(false);
+  };
+
+  // Close theme menu when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (themeMenuRef.current && !themeMenuRef.current.contains(event.target as Node)) {
+        setIsThemeMenuOpen(false);
+      }
+    };
+    if (isThemeMenuOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [isThemeMenuOpen]);
+
+  // Dynamic styling classes based on selected theme
+  const getHeaderStyles = () => {
+    switch (headerTheme) {
+      case 'blue':
+        return {
+          container: 'bg-gradient-to-r from-blue-700 via-blue-600 to-sky-600 text-white shadow-md border-b border-blue-500/40',
+          title: 'text-white font-extrabold tracking-tight',
+          badge: 'bg-white/20 text-white border border-white/30 backdrop-blur-xs',
+          subtext: 'text-blue-100 font-medium',
+          subtextHighlight: 'text-white font-semibold',
+          logoBox: 'bg-white p-0.5 sm:p-1.5 rounded-xl shadow-xs border border-white/30',
+          burgerBtn: 'text-blue-100 hover:bg-white/10 hover:text-white border border-white/20',
+          themeBtn: 'bg-white/15 hover:bg-white/25 text-white border border-white/25',
+          bellBtn: 'bg-white/15 hover:bg-white/25 text-white border border-white/25',
+          scanBtn: 'bg-white text-blue-700 hover:bg-blue-50 font-bold shadow-xs',
+          telegramBtn: 'bg-white text-sky-700 hover:bg-sky-50 font-bold shadow-xs border border-white/40',
+          telegramIcon: 'text-sky-600',
+          logoutBtn: 'bg-white/15 hover:bg-rose-500 text-white border border-white/25'
+        };
+      case 'sky':
+        return {
+          container: 'bg-sky-50/95 backdrop-blur-md text-slate-800 shadow-xs border-b border-sky-200/80',
+          title: 'text-sky-950 font-extrabold tracking-tight',
+          badge: 'bg-white text-sky-800 border border-sky-300/80 font-bold shadow-2xs',
+          subtext: 'text-slate-600 font-medium',
+          subtextHighlight: 'text-sky-800 font-semibold',
+          logoBox: 'bg-white p-0.5 sm:p-1.5 rounded-xl shadow-xs border border-sky-200',
+          burgerBtn: 'text-sky-800 hover:bg-sky-100 hover:text-sky-950 border border-sky-200',
+          themeBtn: 'bg-white hover:bg-sky-100 text-sky-800 border border-sky-200 shadow-2xs',
+          bellBtn: 'bg-white hover:bg-sky-100 text-sky-800 border border-sky-200 shadow-2xs',
+          scanBtn: 'bg-sky-600 hover:bg-sky-700 text-white shadow-xs',
+          telegramBtn: 'bg-sky-600 hover:bg-sky-700 text-white shadow-xs border border-sky-500/40',
+          telegramIcon: 'text-sky-200',
+          logoutBtn: 'bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-600 border border-sky-200 shadow-2xs'
+        };
+      case 'white':
+      default:
+        return {
+          container: 'bg-white/95 backdrop-blur-md text-slate-800 shadow-xs border-b border-slate-200/90',
+          title: 'text-slate-900 font-extrabold tracking-tight',
+          badge: 'bg-blue-50 text-blue-700 border border-blue-200/90 font-bold',
+          subtext: 'text-slate-500 font-medium',
+          subtextHighlight: 'text-blue-700 font-semibold',
+          logoBox: 'bg-slate-50/80 p-0.5 sm:p-1.5 rounded-xl shadow-2xs border border-slate-200/90',
+          burgerBtn: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200/80',
+          themeBtn: 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200/90',
+          bellBtn: 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200/90',
+          scanBtn: 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs',
+          telegramBtn: 'bg-sky-500 hover:bg-sky-600 text-white shadow-xs border border-sky-400/40',
+          telegramIcon: 'text-sky-100',
+          logoutBtn: 'bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 border border-slate-200/90'
+        };
+    }
+  };
+
+  const styles = getHeaderStyles();
+
   return (
-    <header className="sticky top-0 z-40 bg-slate-900 text-white shadow-lg border-b border-slate-800">
+    <header className={`sticky top-0 z-40 transition-colors duration-200 ${styles.container}`}>
       <div className="mx-auto max-w-7xl px-3 sm:px-6 lg:px-8">
         <div className="flex h-14 sm:h-16 items-center justify-between gap-1 sm:gap-4">
           
@@ -62,7 +153,7 @@ export const Header: React.FC<HeaderProps> = ({
             {currentUser && onToggleSidebar && (
               <button
                 onClick={onToggleSidebar}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white lg:hidden transition mr-0.5"
+                className={`rounded-lg p-1.5 transition mr-0.5 lg:hidden ${styles.burgerBtn}`}
                 title="Mở menu chức năng"
                 id="mobile-sidebar-toggle"
               >
@@ -70,7 +161,7 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             )}
 
-            <div className="flex items-center justify-center p-0.5 sm:p-1.5 rounded-lg sm:rounded-xl bg-white shadow-md shrink-0 border border-slate-700/80">
+            <div className={`flex items-center justify-center shrink-0 ${styles.logoBox}`}>
               <div className="sm:hidden">
                 <DUELogo size="sm" />
               </div>
@@ -79,24 +170,86 @@ export const Header: React.FC<HeaderProps> = ({
               </div>
             </div>
             <div>
-              <h1 className="text-xs sm:text-lg font-bold tracking-tight text-white flex items-center gap-2 leading-tight">
-                <span className="text-white font-bold">Quản trị thiết bị</span>
-                <span className="hidden xl:inline-block rounded-md bg-gradient-to-r from-blue-500/30 to-emerald-500/30 px-2 py-0.5 text-[10px] font-bold text-blue-200 border border-blue-400/40 uppercase tracking-wider">
+              <h1 className="text-xs sm:text-lg flex items-center gap-2 leading-tight">
+                <span className={styles.title}>Quản trị thiết bị</span>
+                <span className={`hidden xl:inline-block rounded-md px-2 py-0.5 text-[10px] uppercase tracking-wider ${styles.badge}`}>
                   Phòng Cơ Sở Vật Chất
                 </span>
               </h1>
-              <p className="text-[11px] text-slate-300 font-medium hidden sm:block">
-                Đơn vị quản lý: <strong className="text-blue-200">Phòng Cơ sở vật chất</strong>
+              <p className={`text-[11px] hidden sm:block ${styles.subtext}`}>
+                Đơn vị quản lý: <strong className={styles.subtextHighlight}>Phòng Cơ sở vật chất</strong>
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
+            
+            {/* Theme / Brightness Palette Switcher */}
+            <div className="relative" ref={themeMenuRef}>
+              <button
+                onClick={() => setIsThemeMenuOpen(!isThemeMenuOpen)}
+                className={`flex items-center gap-1.5 rounded-lg p-1.5 sm:px-2.5 sm:py-2 text-xs font-semibold transition active:scale-95 ${styles.themeBtn}`}
+                title="Chọn tông màu sáng cho giao diện"
+                id="header-theme-switcher-btn"
+              >
+                <Palette className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                <span className="hidden md:inline">Màu sáng</span>
+              </button>
+
+              {/* Theme Dropdown Menu */}
+              {isThemeMenuOpen && (
+                <div className="absolute right-0 mt-2 w-52 rounded-xl bg-white p-2 shadow-xl border border-slate-200 z-50 animate-fade-in text-slate-800">
+                  <p className="px-2.5 py-1.5 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                    Tùy chọn màu sáng
+                  </p>
+                  
+                  <button
+                    onClick={() => handleSelectTheme('white')}
+                    className={`w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition ${
+                      headerTheme === 'white' ? 'bg-blue-50 text-blue-700 font-bold' : 'hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="h-4 w-4 rounded-full border border-slate-300 bg-white shadow-2xs" />
+                      <span>Trắng sáng tinh khôi</span>
+                    </div>
+                    {headerTheme === 'white' && <Check className="h-3.5 w-3.5 text-blue-600" />}
+                  </button>
+
+                  <button
+                    onClick={() => handleSelectTheme('blue')}
+                    className={`w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition ${
+                      headerTheme === 'blue' ? 'bg-blue-50 text-blue-700 font-bold' : 'hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="h-4 w-4 rounded-full bg-blue-600 shadow-2xs" />
+                      <span>Xanh DUE tươi sáng</span>
+                    </div>
+                    {headerTheme === 'blue' && <Check className="h-3.5 w-3.5 text-blue-600" />}
+                  </button>
+
+                  <button
+                    onClick={() => handleSelectTheme('sky')}
+                    className={`w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition ${
+                      headerTheme === 'sky' ? 'bg-blue-50 text-blue-700 font-bold' : 'hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="h-4 w-4 rounded-full border border-sky-300 bg-sky-100 shadow-2xs" />
+                      <span>Xanh pastel dịu mát</span>
+                    </div>
+                    {headerTheme === 'sky' && <Check className="h-3.5 w-3.5 text-blue-600" />}
+                  </button>
+                </div>
+              )}
+            </div>
+
             {/* Install PWA Button */}
             {isInstallable && (
               <button
                 onClick={onInstallApp}
-                className="flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold text-white transition shadow-sm active:scale-95 animate-pulse"
+                className="flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold text-white transition shadow-xs active:scale-95 animate-pulse"
                 title="Cài đặt ứng dụng vào màn hình chính"
               >
                 <Download className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
@@ -108,7 +261,7 @@ export const Header: React.FC<HeaderProps> = ({
             {currentUser?.role === 'admin' && (
               <button
                 onClick={onOpenQuickScan}
-                className="flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold text-white transition shadow-sm active:scale-95"
+                className={`flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold transition active:scale-95 ${styles.scanBtn}`}
                 title="Mở camera điện thoại quét nhanh SN/QR mã thiết bị"
               >
                 <Camera className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
@@ -120,12 +273,12 @@ export const Header: React.FC<HeaderProps> = ({
             {onTriggerTestToast && (
               <button
                 onClick={onTriggerTestToast}
-                className="relative flex items-center justify-center p-1.5 sm:p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition border border-slate-700"
+                className={`relative flex items-center justify-center p-1.5 sm:p-2 rounded-lg transition ${styles.bellBtn}`}
                 title="Thử nghiệm gửi Toast Notification cảnh báo"
               >
                 <Bell className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
                 {toastCount > 0 && (
-                  <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-rose-500 text-[10px] font-bold text-white shadow-sm animate-pulse">
+                  <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-rose-500 text-[10px] font-bold text-white shadow-xs animate-pulse">
                     {toastCount}
                   </span>
                 )}
@@ -136,7 +289,7 @@ export const Header: React.FC<HeaderProps> = ({
             {currentUser && onOpenChatbot && (
               <button
                 onClick={onOpenChatbot}
-                className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold text-white transition shadow-sm active:scale-95 border border-white/20"
+                className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold text-white transition shadow-xs active:scale-95"
                 title="Mở Trợ lý Chatbot CSVC DUE (Chát nhanh & Báo hỏng)"
                 id="header-open-chatbot-btn"
               >
@@ -151,11 +304,11 @@ export const Header: React.FC<HeaderProps> = ({
                 href="https://t.me/hotrogiangday_bot"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center gap-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-bold text-white transition shadow-sm active:scale-95 border border-sky-400/40"
+                className={`flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-bold transition active:scale-95 ${styles.telegramBtn}`}
                 title="Kênh Telegram Kỹ thuật CSVC: @hotrogiangday_bot"
                 id="header-telegram-btn"
               >
-                <Send className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-sky-200" />
+                <Send className={`h-3.5 w-3.5 sm:h-4 sm:w-4 ${styles.telegramIcon}`} />
                 <span className="hidden xs:inline font-mono">@hotrogiangday_bot</span>
               </a>
             )}
@@ -164,7 +317,7 @@ export const Header: React.FC<HeaderProps> = ({
             {currentUser && (
               <button
                 onClick={onLogout}
-                className="flex items-center justify-center p-2 rounded-lg bg-slate-800 hover:bg-rose-950/40 text-slate-400 hover:text-rose-400 transition border border-slate-700 shrink-0"
+                className={`flex items-center justify-center p-2 rounded-lg transition shrink-0 ${styles.logoutBtn}`}
                 title="Đăng xuất tài khoản"
                 id="header-logout-btn"
               >
@@ -177,4 +330,3 @@ export const Header: React.FC<HeaderProps> = ({
     </header>
   );
 };
-
