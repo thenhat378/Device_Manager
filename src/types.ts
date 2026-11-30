@@ -99,6 +99,8 @@ export interface IncidentReport {
   telegramChatId?: string;
 }
 
+export type { TelegramTeamMember } from './lib/telegramRoomQr';
+
 
 
 export type ToastType = 'info' | 'success' | 'warning' | 'error';

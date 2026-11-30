@@ -13,15 +13,26 @@ import {
   Globe,
   Zap,
   Eye,
-  ShieldCheck
+  ShieldCheck,
+  Users,
+  UserPlus,
+  Trash2,
+  AtSign
 } from 'lucide-react';
-import { TELEGRAM_BOT_USERNAME, TELEGRAM_BOT_LINK } from '../lib/telegramRoomQr';
+import {
+  TELEGRAM_BOT_USERNAME,
+  TELEGRAM_BOT_LINK,
+  TelegramTeamMember,
+  normalizeTelegramUsername
+} from '../lib/telegramRoomQr';
 
 interface TelegramConfigModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentChatId: string;
   onSaved: (chatId: string) => void;
+  teamMembers?: TelegramTeamMember[];
+  onTeamMembersChanged?: (members: TelegramTeamMember[]) => void;
 }
 
 interface TelegramServerStatus {
@@ -34,15 +45,18 @@ interface TelegramServerStatus {
   mode: 'webhook' | 'polling' | 'idle';
   webhookInfo?: { url?: string } | null;
   recentChats?: Array<{ id: string; name: string; type: string; username?: string }>;
+  teamMembers?: TelegramTeamMember[];
 }
 
 export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
   isOpen,
   onClose,
   currentChatId,
-  onSaved
+  onSaved,
+  teamMembers: propTeamMembers,
+  onTeamMembersChanged
 }) => {
-  const [activeTab, setActiveTab] = useState<'config' | 'templates'>('config');
+  const [activeTab, setActiveTab] = useState<'config' | 'team' | 'templates'>('config');
   const [chatId, setChatId] = useState(currentChatId || '');
   const [newBotToken, setNewBotToken] = useState('');
   const [serverStatus, setServerStatus] = useState<TelegramServerStatus | null>(null);
@@ -52,6 +66,10 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [settingWebhook, setSettingWebhook] = useState(false);
   const [resettingWebhook, setResettingWebhook] = useState(false);
+  const [teamMembers, setTeamMembers] = useState<TelegramTeamMember[]>(propTeamMembers || []);
+  const [memberName, setMemberName] = useState('');
+  const [memberUsername, setMemberUsername] = useState('');
+  const [savingMembers, setSavingMembers] = useState(false);
   const [detectedChats, setDetectedChats] = useState<
     Array<{ id: string; name: string; type: string; username?: string }>
   >([]);
@@ -75,6 +93,10 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
         if (Array.isArray(data.recentChats) && data.recentChats.length > 0) {
           setDetectedChats(data.recentChats);
         }
+        if (Array.isArray(data.teamMembers)) {
+          setTeamMembers(data.teamMembers);
+          onTeamMembersChanged?.(data.teamMembers);
+        }
       }
     } catch {
       // Ignore transient load error
@@ -82,6 +104,12 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
       setLoadingStatus(false);
     }
   };
+
+  useEffect(() => {
+    if (Array.isArray(propTeamMembers)) {
+      setTeamMembers(propTeamMembers);
+    }
+  }, [propTeamMembers]);
 
   useEffect(() => {
     if (isOpen) {
@@ -93,6 +121,92 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
   }, [isOpen, currentChatId]);
 
   if (!isOpen) return null;
+
+  const persistTeamMembers = async (nextMembers: TelegramTeamMember[], successText: string) => {
+    setSavingMembers(true);
+    setStatusMessage(null);
+    try {
+      const res = await fetch('/api/telegram/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ teamMembers: nextMembers })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatusMessage({
+          type: 'error',
+          text: data.error || 'Không thể lưu danh sách kỹ thuật viên.'
+        });
+        return;
+      }
+      const savedList: TelegramTeamMember[] = Array.isArray(data.teamMembers)
+        ? data.teamMembers
+        : nextMembers;
+      setTeamMembers(savedList);
+      onTeamMembersChanged?.(savedList);
+      setStatusMessage({ type: 'success', text: successText });
+    } catch (err: any) {
+      setStatusMessage({ type: 'error', text: `Lỗi kết nối máy chủ: ${err.message}` });
+    } finally {
+      setSavingMembers(false);
+    }
+  };
+
+  const handleAddMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = memberName.trim();
+    const cleanUser = normalizeTelegramUsername(memberUsername);
+    if (!cleanName && !cleanUser) {
+      setStatusMessage({
+        type: 'error',
+        text: 'Vui lòng nhập Tên kỹ thuật viên (và @username Telegram nếu có).'
+      });
+      return;
+    }
+
+    const displayName = cleanName || `@${cleanUser}`;
+    const existingIdx = teamMembers.findIndex(
+      m =>
+        (cleanUser && normalizeTelegramUsername(m.username).toLowerCase() === cleanUser.toLowerCase()) ||
+        m.name.trim().toLowerCase() === displayName.toLowerCase()
+    );
+
+    const newItem: TelegramTeamMember = {
+      id:
+        existingIdx >= 0
+          ? teamMembers[existingIdx].id
+          : `tm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      name: displayName,
+      ...(cleanUser ? { username: cleanUser } : {}),
+      ...(existingIdx >= 0 && teamMembers[existingIdx].telegramUserId
+        ? { telegramUserId: teamMembers[existingIdx].telegramUserId }
+        : {}),
+      addedAt: new Date().toISOString()
+    };
+
+    const nextList = [...teamMembers];
+    if (existingIdx >= 0) {
+      nextList[existingIdx] = newItem;
+    } else {
+      nextList.push(newItem);
+    }
+
+    setMemberName('');
+    setMemberUsername('');
+    await persistTeamMembers(
+      nextList,
+      `Đã lưu kỹ thuật viên "${displayName}"${cleanUser ? ` (@${cleanUser})` : ''} vào nút Phân công tiếp nhận!`
+    );
+  };
+
+  const handleRemoveMember = async (id: string) => {
+    const target = teamMembers.find(m => m.id === id);
+    const nextList = teamMembers.filter(m => m.id !== id);
+    await persistTeamMembers(
+      nextList,
+      `Đã xóa "${target?.name || 'thành viên'}" khỏi danh sách phân công nhanh.`
+    );
+  };
 
   const handleSaveConfig = async (overrideChatId?: string) => {
     const targetChatId = (overrideChatId ?? chatId).trim();
@@ -299,7 +413,7 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
         </div>
 
         {/* Tab Navigation */}
-        <div className="flex border-b border-slate-200 bg-slate-50 px-6 pt-2 gap-2 text-xs font-bold">
+        <div className="flex flex-wrap border-b border-slate-200 bg-slate-50 px-6 pt-2 gap-2 text-xs font-bold">
           <button
             type="button"
             onClick={() => setActiveTab('config')}
@@ -311,6 +425,19 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
           >
             <Zap className="w-3.5 h-3.5" />
             Kết Nối &amp; Chat ID
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('team')}
+            className={`pb-2.5 px-3 border-b-2 flex items-center gap-1.5 transition ${
+              activeTab === 'team'
+                ? 'border-sky-600 text-sky-700'
+                : 'border-transparent text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" />
+            Thành viên nhóm ({teamMembers.length})
           </button>
 
           <button
@@ -529,14 +656,160 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
                     />
                   </div>
                 )}
+
+                {/* Shortcut to Team Members for Assign Button */}
+                <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="font-bold text-indigo-900 flex items-center gap-1.5">
+                      <Users className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>Thành viên nhóm cho nút Phân công tiếp nhận</span>
+                    </div>
+                    <p className="text-[11px] text-indigo-700 mt-0.5">
+                      Hiện có <b>{teamMembers.length}</b> kỹ thuật viên đồng bộ 2 chiều giữa Web và Telegram (<code>/dangky</code>).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('team')}
+                    className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] shrink-0 transition"
+                  >
+                    Quản lý ({teamMembers.length})
+                  </button>
+                </div>
               </div>
             </>
+          ) : activeTab === 'team' ? (
+            /* Team Members Management Tab */
+            <div className="space-y-4">
+              <div className="p-4 rounded-xl bg-indigo-50/80 border border-indigo-200 space-y-1.5">
+                <h4 className="font-bold text-indigo-950 text-[13px] flex items-center gap-1.5">
+                  <Users className="w-4 h-4 text-indigo-600" />
+                  Thành viên nhóm cho nút Phân công tiếp nhận
+                </h4>
+                <p className="text-[11px] text-indigo-800 leading-relaxed">
+                  Danh sách kỹ thuật viên này hiển thị ngay dưới nút <b>[👤 Phân công tiếp nhận]</b> trên Telegram{' '}
+                  <b>@{botUsername}</b> và trên Web. Khi được chọn, bot sẽ tự tag <code>@username</code> để báo thẳng tới điện thoại người được giao.
+                </p>
+                <p className="text-[11px] text-indigo-700">
+                  💡 <b>Mẹo tự đăng ký:</b> Thành viên trong nhóm Telegram chỉ cần nhắn{' '}
+                  <code className="bg-white/90 px-1.5 py-0.5 rounded border border-indigo-200 font-mono">/dangky</code>{' '}
+                  một lần là tự thêm tên &amp; <code>@username</code> vào danh sách này.
+                </p>
+              </div>
+
+              <form onSubmit={handleAddMember} className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                <div className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
+                  <UserPlus className="w-4 h-4 text-sky-600" />
+                  Thêm kỹ thuật viên mới
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Tên kỹ thuật viên *
+                    </label>
+                    <input
+                      type="text"
+                      value={memberName}
+                      onChange={e => setMemberName(e.target.value)}
+                      placeholder="VD: Nguyễn Văn A"
+                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:outline-none focus:border-sky-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      @username Telegram (để tag thông báo)
+                    </label>
+                    <div className="relative">
+                      <AtSign className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={memberUsername}
+                        onChange={e => setMemberUsername(e.target.value)}
+                        placeholder="VD: nguyenvana"
+                        className="w-full pl-8 pr-3 py-2 text-xs rounded-xl border border-slate-300 bg-white font-mono focus:outline-none focus:border-sky-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={savingMembers}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-bold text-xs shadow-xs transition"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    {savingMembers ? 'Đang lưu...' : 'Thêm Vào Danh Sách'}
+                  </button>
+                </div>
+              </form>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-slate-800 text-xs">
+                    Danh sách kỹ thuật viên hiện có ({teamMembers.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void fetchServerStatus()}
+                    disabled={loadingStatus}
+                    className="text-[11px] font-semibold text-sky-600 hover:text-sky-700 flex items-center gap-1"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${loadingStatus ? 'animate-spin' : ''}`} />
+                    Làm mới
+                  </button>
+                </div>
+
+                {teamMembers.length === 0 ? (
+                  <div className="p-6 rounded-xl border border-dashed border-slate-300 text-center text-slate-500 text-xs bg-slate-50/50">
+                    Chưa có kỹ thuật viên nào. Hãy thêm ở biểu mẫu phía trên hoặc nhắn{' '}
+                    <code className="bg-slate-200 px-1.5 py-0.5 rounded font-mono">/dangky</code> trong nhóm Telegram!
+                  </div>
+                ) : (
+                  <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                    {teamMembers.map(member => (
+                      <div
+                        key={member.id}
+                        className="flex items-center justify-between p-3 rounded-xl bg-white border border-slate-200 hover:border-sky-300 transition shadow-2xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-800 text-xs flex items-center gap-2 flex-wrap">
+                            <span>👤 {member.name}</span>
+                            {member.username ? (
+                              <span className="text-[11px] font-mono bg-sky-50 text-sky-700 border border-sky-200 px-2 py-0.5 rounded-full">
+                                @{member.username}
+                              </span>
+                            ) : member.telegramUserId ? (
+                              <span className="text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full">
+                                Đã liên kết Telegram ID
+                              </span>
+                            ) : (
+                              <span className="text-[10px] bg-slate-100 text-slate-500 px-2 py-0.5 rounded-full">
+                                Chưa có @username
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={savingMembers}
+                          onClick={() => void handleRemoveMember(member.id)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition disabled:opacity-40"
+                          title="Xóa khỏi danh sách"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
           ) : (
             /* Exact 3 Templates Preview Tab */
             <div className="space-y-4">
               <div className="rounded-xl bg-slate-900 text-slate-100 p-4 border border-slate-800 space-y-2">
                 <div className="text-[11px] font-bold text-rose-400 uppercase tracking-wider">
-                  1. Khi có báo cáo sự cố mới (Kèm 2 nút bấm tương tác)
+                  1. Khi có báo cáo sự cố mới (Kèm 3 nút bấm tương tác)
                 </div>
                 <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-200 bg-slate-950/70 p-3 rounded-lg border border-slate-800">
 {`🚨 BÁO CÁO SỰ CỐ THIẾT BỊ MỚI 🚨
@@ -559,12 +832,15 @@ Không kết nối được
                   <div className="text-center py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-sky-300 font-bold text-[11px]">
                     [🎉 Đã Khắc Phục Xong]
                   </div>
+                  <div className="col-span-2 text-center py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-amber-300 font-bold text-[11px]">
+                    [👤 Phân công tiếp nhận]
+                  </div>
                 </div>
               </div>
 
               <div className="rounded-xl bg-slate-900 text-slate-100 p-4 border border-slate-800 space-y-2">
                 <div className="text-[11px] font-bold text-amber-400 uppercase tracking-wider">
-                  2. Khi Kỹ thuật viên bấm [✅ Tiếp Nhận Xử Lý]
+                  2. Khi tiếp nhận hoặc phân công xử lý sự cố
                 </div>
                 <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-200 bg-slate-950/70 p-3 rounded-lg border border-slate-800">
 {`⚙️ TIẾP NHẬN XỬ LÝ SỰ CỐ ⚙️
@@ -580,6 +856,14 @@ Không kết nối được
 
 💻 Hệ thống Quản lý Thiết bị DUE`}
                 </pre>
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <div className="text-center py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-amber-300 font-bold text-[11px]">
+                    [👤 Phân công lại]
+                  </div>
+                  <div className="text-center py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-sky-300 font-bold text-[11px]">
+                    [🎉 Đã Khắc Phục Xong]
+                  </div>
+                </div>
               </div>
 
               <div className="rounded-xl bg-slate-900 text-slate-100 p-4 border border-slate-800 space-y-2">

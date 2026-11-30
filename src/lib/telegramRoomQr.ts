@@ -309,6 +309,35 @@ export function formatSeverityBadge(severity?: string): string {
   }
 }
 
+export interface TelegramTeamMember {
+  id: string;
+  name: string;
+  username?: string;
+  telegramUserId?: string;
+  addedAt?: string;
+}
+
+export function normalizeTelegramUsername(raw?: string | null): string {
+  if (!raw || typeof raw !== 'string') return '';
+  return raw.trim().replace(/^@+/, '').replace(/\s+/g, '');
+}
+
+export function formatTelegramMentionHTML(
+  name: string,
+  username?: string,
+  telegramUserId?: string
+): string {
+  const cleanName = (name || 'Kỹ thuật viên').trim();
+  const cleanUser = normalizeTelegramUsername(username);
+  if (cleanUser) {
+    return `@${escapeTelegramHTML(cleanUser)} (<b>${escapeTelegramHTML(cleanName)}</b>)`;
+  }
+  if (telegramUserId && /^\d+$/.test(telegramUserId.trim())) {
+    return `<a href="tg://user?id=${escapeTelegramHTML(telegramUserId.trim())}">${escapeTelegramHTML(cleanName)}</a>`;
+  }
+  return `<b>${escapeTelegramHTML(cleanName)}</b>`;
+}
+
 export interface IncidentTelegramPayload {
   id?: string;
   deviceName?: string;

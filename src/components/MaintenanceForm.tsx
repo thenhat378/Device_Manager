@@ -11,12 +11,14 @@ import {
   TELEGRAM_BOT_USERNAME,
   TELEGRAM_BOT_LINK,
   STANDARD_ROOM_EQUIPMENT,
+  TelegramTeamMember,
   buildRoomTelegramLink,
   buildRoomWebReportLink,
   parseScannedQrPayload,
   formatRoomDisplay,
   formatRoomLocation,
   normalizeRoomName,
+  normalizeTelegramUsername,
 } from '../lib/telegramRoomQr';
 import { 
   Wrench, 
@@ -40,7 +42,10 @@ import {
   X,
   QrCode,
   ExternalLink,
-  Settings
+  Settings,
+  Users,
+  UserPlus,
+  AtSign
 } from 'lucide-react';
 
 interface MaintenanceFormProps {
@@ -57,6 +62,13 @@ interface MaintenanceFormProps {
   onAddIncident: (report: Omit<IncidentReport, 'id' | 'reportedAt' | 'status'>) => void;
   onResolveIncident: (incidentId: string, resolutionNotes: string) => void;
   onAcceptIncident: (incidentId: string) => void;
+  onAssignIncident?: (
+    incidentId: string,
+    technicianName: string,
+    technicianUsername?: string,
+    technicianTelegramUserId?: string
+  ) => Promise<void> | void;
+  telegramTeamMembers?: TelegramTeamMember[];
   onOpenScanner: (callback: (sn: string) => void) => void;
   onReturnToDevices?: () => void;
   onOpenRoomQRPrint?: () => void;
@@ -82,6 +94,8 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
   onAddIncident,
   onResolveIncident,
   onAcceptIncident,
+  onAssignIncident,
+  telegramTeamMembers,
   onOpenScanner,
   onReturnToDevices,
   onOpenRoomQRPrint,
@@ -267,6 +281,9 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
           setTelegramChatId(data.chatId);
           localStorage.setItem('DUE_TELEGRAM_CHAT_ID', data.chatId);
         }
+        if (Array.isArray(data.teamMembers)) {
+          setLocalTeamMembers(data.teamMembers);
+        }
       }
     } catch {
       // Ignore offline/startup transient errors
@@ -282,6 +299,9 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
         if (data && data.telegramChatId) {
           setTelegramChatId(data.telegramChatId);
           localStorage.setItem('DUE_TELEGRAM_CHAT_ID', data.telegramChatId);
+        }
+        if (data && Array.isArray(data.telegramTeamMembers)) {
+          setLocalTeamMembers(data.telegramTeamMembers);
         }
       }
     });
@@ -340,6 +360,28 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
   // Custom inline resolution modal state
   const [resolvingIncidentId, setResolvingIncidentId] = useState<string | null>(null);
   const [resolutionNoteText, setResolutionNoteText] = useState('');
+
+  // Technician assignment modal state (2-way synced with Telegram)
+  const [localTeamMembers, setLocalTeamMembers] = useState<TelegramTeamMember[]>([]);
+  const [assigningIncidentId, setAssigningIncidentId] = useState<string | null>(null);
+  const [assignTechName, setAssignTechName] = useState('');
+  const [assignTechUsername, setAssignTechUsername] = useState('');
+  const [assignTechTelegramId, setAssignTechTelegramId] = useState('');
+  const [assignSubmitting, setAssignSubmitting] = useState(false);
+
+  const effectiveTeamMembers =
+    telegramTeamMembers !== undefined && telegramTeamMembers.length > 0
+      ? telegramTeamMembers
+      : localTeamMembers.length > 0
+      ? localTeamMembers
+      : telegramTeamMembers || [];
+
+  const openAssignModal = (inc: IncidentReport) => {
+    setAssigningIncidentId(inc.id);
+    setAssignTechName('');
+    setAssignTechUsername('');
+    setAssignTechTelegramId('');
+  };
 
 
 
@@ -2957,21 +2999,26 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => onAcceptIncident(inc.id)}
-                                    className="rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white py-1.5 text-[10px] font-bold transition flex items-center justify-center gap-1 shadow-sm active:scale-95"
+                                    className="rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white py-1.5 px-2 text-[10px] font-bold transition flex items-center justify-center gap-1 shadow-sm active:scale-95"
                                   >
                                     ✅ Tiếp Nhận Xử Lý
                                   </button>
                                 )}
                                 <button
                                   type="button"
+                                  onClick={() => openAssignModal(inc)}
+                                  className="rounded-lg bg-amber-500 hover:bg-amber-600 text-white py-1.5 px-2 text-[10px] font-bold transition flex items-center justify-center gap-1 shadow-sm active:scale-95"
+                                >
+                                  {inc.status === 'open' ? '👤 Phân công tiếp nhận' : '👤 Phân công lại'}
+                                </button>
+                                <button
+                                  type="button"
                                   onClick={() => {
                                     setResolvingIncidentId(inc.id);
                                     setResolutionNoteText('');
                                   }}
-                                  className={`rounded-lg py-1.5 text-[10px] font-bold transition flex items-center justify-center gap-1 shadow-sm active:scale-95 ${
-                                    inc.status === 'open' 
-                                      ? 'col-span-1 bg-emerald-600 hover:bg-emerald-700 text-white' 
-                                      : 'col-span-2 bg-emerald-600 hover:bg-emerald-700 text-white'
+                                  className={`rounded-lg py-1.5 px-2 text-[10px] font-bold transition flex items-center justify-center gap-1 shadow-sm active:scale-95 bg-emerald-600 hover:bg-emerald-700 text-white ${
+                                    inc.status === 'open' ? 'col-span-2' : 'col-span-1'
                                   }`}
                                 >
                                   🎉 Đã Khắc Phục Xong
@@ -3144,6 +3191,185 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                   className="flex-grow flex-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-md shadow-emerald-200"
                 >
                   <span>Gửi Báo cáo</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Technician Assignment Modal (2-way synced with Telegram @CSVC_DUE_bot) */}
+      {assigningIncidentId !== null && (() => {
+        const assigningInc = incidents.find(i => i.id === assigningIncidentId);
+        if (!assigningInc) return null;
+        return (
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-[100] animate-fade-in p-4">
+            <div className="bg-white rounded-2xl shadow-2xl border border-slate-100 max-w-md w-full p-6 space-y-4 animate-scale-up max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                  <UserPlus className="w-4 h-4 text-amber-600" />
+                  <span>
+                    {assigningInc.status === 'in_progress'
+                      ? 'Phân công lại Kỹ thuật viên'
+                      : 'Phân công Kỹ thuật viên tiếp nhận'}
+                  </span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setAssigningIncidentId(null)}
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="bg-slate-50 rounded-xl p-3 text-xs space-y-1 border border-slate-200/70">
+                <p className="font-bold text-slate-800 text-sm">{assigningInc.deviceName}</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-[10px] text-indigo-600 bg-indigo-50 border border-indigo-100 px-1.5 py-0.5 rounded">
+                    SN: {assigningInc.deviceSn}
+                  </span>
+                  <span className="text-slate-500">
+                    📍 {assigningInc.room} - {assigningInc.faculty}
+                  </span>
+                </div>
+                {assigningInc.acceptedBy && (
+                  <p className="text-[11px] text-amber-700 pt-1">
+                    Hiện tại đang giao cho: <b>{assigningInc.acceptedBy}</b>
+                  </p>
+                )}
+              </div>
+
+              {/* Quick Pick Registered Team Members */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1">
+                    <Users className="w-3.5 h-3.5 text-sky-600" />
+                    Chọn nhanh thành viên nhóm ({effectiveTeamMembers.length})
+                  </label>
+                  {onOpenTelegramConfig && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAssigningIncidentId(null);
+                        onOpenTelegramConfig();
+                      }}
+                      className="text-[11px] font-semibold text-sky-600 hover:text-sky-700"
+                    >
+                      + Quản lý danh sách
+                    </button>
+                  )}
+                </div>
+
+                {effectiveTeamMembers.length === 0 ? (
+                  <div className="p-3 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 text-[11px] text-slate-500 leading-relaxed">
+                    Chưa có kỹ thuật viên lưu sẵn. Bạn có thể nhập trực tiếp tên bên dưới hoặc thêm danh sách trong{' '}
+                    <b>Cấu Hình Bot Telegram → Thành viên nhóm</b> (hoặc nhắn <code className="bg-slate-200 px-1 rounded">/dangky</code> trên Telegram).
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto pr-1">
+                    {effectiveTeamMembers.map(member => {
+                      const isSelected =
+                        assignTechName.trim() === member.name &&
+                        normalizeTelegramUsername(assignTechUsername) === normalizeTelegramUsername(member.username);
+                      return (
+                        <button
+                          key={member.id}
+                          type="button"
+                          onClick={() => {
+                            setAssignTechName(member.name);
+                            setAssignTechUsername(member.username ? `@${member.username}` : '');
+                            setAssignTechTelegramId(member.telegramUserId || '');
+                          }}
+                          className={`text-left p-2.5 rounded-xl border text-xs transition flex flex-col gap-0.5 ${
+                            isSelected
+                              ? 'border-amber-500 bg-amber-50/90 text-amber-950 ring-2 ring-amber-200'
+                              : 'border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50/40 text-slate-800'
+                          }`}
+                        >
+                          <span className="font-bold truncate">👤 {member.name}</span>
+                          {member.username ? (
+                            <span className="text-[10px] font-mono text-sky-700 truncate">
+                              @{member.username}
+                            </span>
+                          ) : member.telegramUserId ? (
+                            <span className="text-[10px] text-emerald-700">Liên kết Telegram ID</span>
+                          ) : (
+                            <span className="text-[10px] text-slate-400">Chưa có @username</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Manual Input / Override */}
+              <div className="space-y-2.5 pt-2 border-t border-slate-100">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Tên kỹ thuật viên tiếp nhận *
+                  </label>
+                  <input
+                    type="text"
+                    value={assignTechName}
+                    onChange={e => {
+                      setAssignTechName(e.target.value);
+                      setAssignTechTelegramId('');
+                    }}
+                    placeholder="VD: Nguyễn Văn A"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs focus:ring-2 focus:ring-amber-500 focus:border-amber-500 outline-none font-medium"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    @username Telegram (tùy chọn — để bot tag thông báo thẳng tới điện thoại)
+                  </label>
+                  <div className="relative">
+                    <AtSign className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={assignTechUsername}
+                      onChange={e => {
+                        setAssignTechUsername(e.target.value);
+                        setAssignTechTelegramId('');
+                      }}
+                      placeholder="VD: @nguyenvana"
+                      className="w-full rounded-xl border border-slate-200 pl-8 pr-3 py-2 text-xs font-mono focus:ring-2 focus:ring-amber-500 focus:border-amber-500 outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAssigningIncidentId(null)}
+                  className="flex-1 rounded-xl border border-slate-200 hover:bg-slate-50 py-2.5 text-xs font-bold text-slate-700 transition"
+                >
+                  Hủy bỏ
+                </button>
+                <button
+                  type="button"
+                  disabled={assignSubmitting || (!assignTechName.trim() && !normalizeTelegramUsername(assignTechUsername))}
+                  onClick={async () => {
+                    if (!onAssignIncident || !assigningIncidentId) return;
+                    setAssignSubmitting(true);
+                    try {
+                      await onAssignIncident(
+                        assigningIncidentId,
+                        assignTechName.trim(),
+                        normalizeTelegramUsername(assignTechUsername) || undefined,
+                        assignTechTelegramId || undefined
+                      );
+                      setAssigningIncidentId(null);
+                    } finally {
+                      setAssignSubmitting(false);
+                    }
+                  }}
+                  className="flex-1 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:bg-slate-300 disabled:cursor-not-allowed text-white py-2.5 text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-md shadow-amber-200"
+                >
+                  <span>{assignSubmitting ? 'Đang đồng bộ...' : 'Giao & Đồng Bộ Telegram'}</span>
                 </button>
               </div>
             </div>

@@ -14,7 +14,8 @@ import {
   ToastMessage,
   ToastType,
   DeviceTransferRecord,
-  DeviceInventoryRecord
+  DeviceInventoryRecord,
+  TelegramTeamMember
 } from './types';
 import { db, auth } from './lib/firebase';
 import { 
@@ -135,8 +136,9 @@ export default function App() {
     return null;
   });
 
-  // Telegram Integration State (Chat ID only — Bot Token stays securely on server)
+  // Telegram Integration State (Chat ID & Team Members — Bot Token stays securely on server)
   const [telegramChatId, setTelegramChatId] = useState<string>(() => localStorage.getItem('DUE_TELEGRAM_CHAT_ID') || '');
+  const [telegramTeamMembers, setTelegramTeamMembers] = useState<TelegramTeamMember[]>([]);
   const [isTelegramModalOpen, setIsTelegramModalOpen] = useState(false);
 
   // PWA Install Prompt State
@@ -333,13 +335,16 @@ export default function App() {
       (error) => handleFirestoreError(error, OperationType.LIST, 'inventories')
     );
 
-    // Sync app_config (Telegram Chat ID) across all sessions in real-time
+    // Sync app_config (Telegram Chat ID & Team Members) across all sessions in real-time
     const unsubConfig = onSnapshot(doc(db, 'settings', 'app_config'), (snapshot) => {
       if (snapshot.exists()) {
         const data = snapshot.data();
         if (data?.telegramChatId) {
           setTelegramChatId(data.telegramChatId);
           localStorage.setItem('DUE_TELEGRAM_CHAT_ID', data.telegramChatId);
+        }
+        if (Array.isArray(data?.telegramTeamMembers)) {
+          setTelegramTeamMembers(data.telegramTeamMembers);
         }
       }
     }, (error) => {
@@ -833,6 +838,101 @@ export default function App() {
     }
   };
 
+  const handleAssignIncident = async (
+    incidentId: string,
+    technicianName: string,
+    technicianUsername?: string,
+    technicianTelegramUserId?: string
+  ) => {
+    const inc = incidents.find(i => i.id === incidentId);
+    const dev = inc
+      ? devices.find(
+          d => d.id === inc.deviceId || (inc.deviceSn && inc.deviceSn !== 'N/A' && d.serialNumber === inc.deviceSn)
+        )
+      : undefined;
+    const nowIso = new Date().toISOString();
+    const cleanUser = (technicianUsername || '').trim().replace(/^@+/, '');
+    const baseName = technicianName.trim() || (cleanUser ? `@${cleanUser}` : 'Kỹ thuật viên');
+    const acceptedBy = baseName.includes('(Kỹ thuật DUE)') ? baseName : `${baseName} (Kỹ thuật DUE)`;
+    const acceptanceNotes = `Đã phân công cho ${acceptedBy}${cleanUser ? ` (@${cleanUser})` : ''} tiếp nhận xử lý`;
+
+    try {
+      await updateDoc(doc(db, 'incidents', incidentId), {
+        status: 'in_progress',
+        acceptedBy,
+        acceptedAt: nowIso,
+        acceptanceNotes
+      });
+
+      addToast(
+        '👤 Đã Phân Công Tiếp Nhận',
+        inc
+          ? `Đã giao sự cố ${inc.deviceName} (${inc.room}) cho ${acceptedBy}.`
+          : `Đã phân công sự cố cho ${acceptedBy}.`,
+        'info',
+        inc?.deviceSn
+      );
+
+      const chatId = telegramChatId || localStorage.getItem('DUE_TELEGRAM_CHAT_ID') || '';
+      const assignedByLabel = currentUser?.name
+        ? `${currentUser.name} (Web DUE)`
+        : 'Quản trị viên (Web DUE)';
+
+      const res = await fetch('/api/telegram/assign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chatId: chatId || undefined,
+          incidentId,
+          incident: inc
+            ? {
+                ...inc,
+                lectureHall: inc.lectureHall || dev?.location.lectureHall || '',
+                acceptedBy,
+                acceptedAt: nowIso
+              }
+            : undefined,
+          technicianName: baseName,
+          technicianUsername: cleanUser || undefined,
+          technicianTelegramUserId: technicianTelegramUserId || undefined,
+          assignedBy: assignedByLabel
+        })
+      });
+
+      const resData = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const errMsg = resData.error || '';
+        if (resData.noChatId || !chatId || errMsg.includes('chat not found') || errMsg.includes('TELEGRAM_BOT_TOKEN')) {
+          addToast(
+            'Đã Phân Công Trên Hệ Thống',
+            `Phiếu đã cập nhật phân công. Nhấn vào đây để cấu hình gửi thông báo tới @${TELEGRAM_BOT_USERNAME}.`,
+            'info',
+            inc?.deviceSn,
+            () => setIsTelegramModalOpen(true)
+          );
+        } else {
+          addToast(
+            'Đã Phân Công Trên Web',
+            `Đã cập nhật phân công. (Telegram: ${errMsg})`,
+            'warning',
+            inc?.deviceSn,
+            () => setIsTelegramModalOpen(true)
+          );
+        }
+        return;
+      }
+
+      addToast(
+        '📣 Đã Đồng Bộ Phân Công Sang Telegram',
+        `Bot @${TELEGRAM_BOT_USERNAME} đã cập nhật trạng thái & gửi tin nhắn báo tới ${cleanUser ? `@${cleanUser}` : baseName}.`,
+        'success',
+        inc?.deviceSn
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `incidents/${incidentId}`);
+    }
+  };
+
 
 
   // Camera QR Scanner Trigger
@@ -1002,6 +1102,8 @@ export default function App() {
                   onAddIncident={handleAddIncident}
                   onResolveIncident={handleResolveIncident}
                   onAcceptIncident={handleAcceptIncident}
+                  onAssignIncident={handleAssignIncident}
+                  telegramTeamMembers={telegramTeamMembers}
                   onOpenScanner={handleOpenScannerWithCallback}
                   onOpenRoomQRPrint={() => setIsRoomQRPrintOpen(true)}
                   onOpenTelegramConfig={() => setIsTelegramModalOpen(true)}
@@ -1121,6 +1223,8 @@ export default function App() {
         isOpen={isTelegramModalOpen}
         onClose={() => setIsTelegramModalOpen(false)}
         currentChatId={telegramChatId}
+        teamMembers={telegramTeamMembers}
+        onTeamMembersChanged={(members) => setTelegramTeamMembers(members)}
         onSaved={(newChatId) => {
           setTelegramChatId(newChatId);
           addToast(

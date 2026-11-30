@@ -21,7 +21,11 @@ import {
   parseScannedQrPayload,
   escapeTelegramHTML,
   buildIncidentTelegramHTML,
-  type IncidentTelegramPayload
+  formatSeverityBadge,
+  normalizeTelegramUsername,
+  formatTelegramMentionHTML,
+  type IncidentTelegramPayload,
+  type TelegramTeamMember
 } from '../lib/telegramRoomQr.ts';
 
 interface TelegramChatSummary {
@@ -49,6 +53,14 @@ interface PendingNoteSession {
   chatId: string;
   messageId: number;
   technicianName: string;
+  createdAt: number;
+}
+
+interface PendingAssignSession {
+  incidentId: string;
+  chatId: string;
+  messageId: number;
+  assignerName: string;
   createdAt: number;
 }
 
@@ -136,6 +148,109 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
   const incidentCache = new Map<string, IncidentTelegramPayload & { telegramMessageId?: number; telegramChatId?: string }>();
   const qrSessions = new Map<string, QrReportSession>();
   const pendingNoteSessions = new Map<string, PendingNoteSession>();
+  const pendingAssignSessions = new Map<string, PendingAssignSession>();
+  const assignMenuSnapshots = new Map<string, TelegramTeamMember[]>();
+  let cachedTeamMembers: TelegramTeamMember[] = [];
+
+  function normalizeTeamMembersList(rawList: unknown): TelegramTeamMember[] {
+    if (!Array.isArray(rawList)) return [];
+    const result: TelegramTeamMember[] = [];
+    const seenKeys = new Set<string>();
+
+    for (const item of rawList) {
+      if (!item || typeof item !== 'object') continue;
+      const name = sanitizePlainText((item as any).name, 80);
+      const username = normalizeTelegramUsername((item as any).username);
+      const telegramUserId = sanitizePlainText((item as any).telegramUserId, 32);
+      const id =
+        sanitizePlainText((item as any).id, 64) ||
+        (telegramUserId ? `tg-${telegramUserId}` : username ? `u-${username.toLowerCase()}` : `m-${Date.now()}-${result.length}`);
+      if (!name && !username) continue;
+
+      const displayName = name || `@${username}`;
+      const dedupeKey = telegramUserId
+        ? `id:${telegramUserId}`
+        : username
+        ? `u:${username.toLowerCase()}`
+        : `n:${displayName.toLowerCase()}`;
+
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
+
+      result.push({
+        id,
+        name: displayName,
+        ...(username ? { username } : {}),
+        ...(telegramUserId ? { telegramUserId } : {}),
+        addedAt: sanitizePlainText((item as any).addedAt, 40) || new Date().toISOString()
+      });
+    }
+
+    return result.slice(0, 40);
+  }
+
+  async function saveTeamMembersToFirestore(members: TelegramTeamMember[]) {
+    const normalized = normalizeTeamMembersList(members);
+    cachedTeamMembers = normalized;
+    const db = getFirestoreDb();
+    if (!db) return normalized;
+    try {
+      await setDoc(
+        doc(db, 'settings', 'app_config'),
+        {
+          telegramTeamMembers: normalized,
+          updatedAt: new Date().toISOString()
+        },
+        { merge: true }
+      );
+    } catch (err) {
+      console.warn('[Telegram] Could not save telegramTeamMembers to Firestore:', err);
+    }
+    return normalized;
+  }
+
+  async function upsertTeamMember(input: {
+    name: string;
+    username?: string;
+    telegramUserId?: string;
+  }): Promise<{ member: TelegramTeamMember; updatedList: TelegramTeamMember[]; isNew: boolean }> {
+    await loadConfigFromFirestore();
+    const cleanName = sanitizePlainText(input.name, 80) || 'Kỹ thuật viên';
+    const cleanUsername = normalizeTelegramUsername(input.username);
+    const cleanTgId = sanitizePlainText(input.telegramUserId, 32);
+
+    const existingIdx = cachedTeamMembers.findIndex(m => {
+      if (cleanTgId && m.telegramUserId && m.telegramUserId === cleanTgId) return true;
+      if (cleanUsername && m.username && m.username.toLowerCase() === cleanUsername.toLowerCase()) return true;
+      if (m.name.toLowerCase() === cleanName.toLowerCase()) return true;
+      return false;
+    });
+
+    const newMember: TelegramTeamMember = {
+      id:
+        existingIdx !== -1
+          ? cachedTeamMembers[existingIdx].id
+          : cleanTgId
+          ? `tg-${cleanTgId}`
+          : cleanUsername
+          ? `u-${cleanUsername.toLowerCase()}`
+          : `m-${Date.now()}`,
+      name: cleanName,
+      ...(cleanUsername ? { username: cleanUsername } : {}),
+      ...(cleanTgId ? { telegramUserId: cleanTgId } : {}),
+      addedAt: existingIdx !== -1 ? cachedTeamMembers[existingIdx].addedAt : new Date().toISOString()
+    };
+
+    const nextList = [...cachedTeamMembers];
+    if (existingIdx !== -1) {
+      nextList[existingIdx] = newMember;
+    } else {
+      nextList.push(newMember);
+    }
+
+    const saved = await saveTeamMembersToFirestore(nextList);
+    return { member: newMember, updatedList: saved, isNew: existingIdx === -1 };
+  }
 
   function rememberIncident(
     id: string,
@@ -180,6 +295,9 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         const storedToken = normalizeTelegramToken(data?.telegramBotToken);
         if (isValidTelegramTokenFormat(storedToken)) {
           cachedRuntimeToken = storedToken;
+        }
+        if (Array.isArray(data?.telegramTeamMembers)) {
+          cachedTeamMembers = normalizeTeamMembersList(data.telegramTeamMembers);
         }
       }
     } catch (err) {
@@ -396,6 +514,30 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
     }
   }
 
+  function getIncidentInlineKeyboard(
+    incId: string,
+    eventType: 'new' | 'accepted' | 'resolved'
+  ): Array<Array<{ text: string; callback_data: string }>> {
+    if (eventType === 'new') {
+      return [
+        [
+          { text: '✅ Tiếp Nhận Xử Lý', callback_data: `accept:${incId}` },
+          { text: '🎉 Đã Khắc Phục Xong', callback_data: `resolve:${incId}` }
+        ],
+        [{ text: '👤 Phân công tiếp nhận', callback_data: `assignmenu:${incId}` }]
+      ];
+    }
+    if (eventType === 'accepted') {
+      return [
+        [
+          { text: '👤 Phân công lại', callback_data: `assignmenu:${incId}` },
+          { text: '🎉 Đã Khắc Phục Xong', callback_data: `resolve:${incId}` }
+        ]
+      ];
+    }
+    return [];
+  }
+
   async function sendIncidentCard(params: {
     incident: IncidentTelegramPayload & { id?: string; telegramMessageId?: number; telegramChatId?: string };
     eventType: 'new' | 'accepted' | 'resolved';
@@ -433,17 +575,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
           : mergedIncident.resolvedAt || new Date()
     });
 
-    const inlineKeyboard =
-      eventType === 'new'
-        ? [
-            [
-              { text: '✅ Tiếp Nhận Xử Lý', callback_data: `accept:${incId}` },
-              { text: '🎉 Đã Khắc Phục Xong', callback_data: `resolve:${incId}` }
-            ]
-          ]
-        : eventType === 'accepted'
-        ? [[{ text: '🎉 Đã Khắc Phục Xong', callback_data: `resolve:${incId}` }]]
-        : [];
+    const inlineKeyboard = getIncidentInlineKeyboard(incId, eventType);
 
     const replyMarkup =
       inlineKeyboard.length > 0 ? { inline_keyboard: inlineKeyboard } : { inline_keyboard: [] };
@@ -467,7 +599,13 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
           telegramMessageId: existingMsgId,
           telegramChatId: targetChatId
         });
-        return { ok: true, result: editRes.result, sentToChatId: targetChatId, edited: true };
+        return {
+          ok: true,
+          result: editRes.result,
+          sentToChatId: targetChatId,
+          messageId: existingMsgId,
+          edited: true
+        };
       }
     }
 
@@ -493,7 +631,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       telegramChatId: targetChatId
     });
 
-    if (eventType === 'new' && messageId && !incId.startsWith('TEST-')) {
+    if ((eventType === 'new' || eventType === 'accepted') && messageId && !incId.startsWith('TEST-')) {
       await persistIncidentUpdate(incId, {
         telegramMessageId: messageId,
         telegramChatId: targetChatId,
@@ -502,7 +640,125 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       });
     }
 
-    return { ok: true, result: sendRes.result, sentToChatId: targetChatId };
+    return { ok: true, result: sendRes.result, sentToChatId: targetChatId, messageId };
+  }
+
+  async function assignIncidentAndNotify(params: {
+    incidentId: string;
+    incident?: IncidentTelegramPayload & { id?: string; telegramMessageId?: number; telegramChatId?: string };
+    assigneeName: string;
+    assigneeUsername?: string;
+    assigneeTelegramUserId?: string;
+    assignerName: string;
+    chatId?: string;
+    messageId?: number;
+    source: 'telegram' | 'web';
+  }) {
+    const {
+      incidentId,
+      assigneeName,
+      assigneeUsername,
+      assigneeTelegramUserId,
+      assignerName,
+      source
+    } = params;
+
+    const nowIso = new Date().toISOString();
+    const cleanAssigneeName = sanitizePlainText(assigneeName, 100) || 'Kỹ thuật viên';
+    const cleanUsername = normalizeTelegramUsername(assigneeUsername);
+    const technicianDisplay = cleanAssigneeName.includes('(Kỹ thuật DUE)')
+      ? cleanAssigneeName
+      : `${cleanAssigneeName} (Kỹ thuật DUE)`;
+
+    let incident = params.incident || (await getIncidentById(incidentId));
+    if (!incident) {
+      incident = {
+        id: incidentId,
+        deviceName: 'Thiết bị phòng học',
+        room: 'Phòng học DUE',
+        reporterName: 'Cán Bộ Khoa / Giảng Đường',
+        severity: 'low'
+      };
+    }
+
+    const cached = incidentCache.get(incidentId);
+    const targetChatId = resolveChatId(params.chatId || incident.telegramChatId || cached?.telegramChatId);
+    const targetMsgId = params.messageId || incident.telegramMessageId || cached?.telegramMessageId;
+
+    const acceptanceNotes =
+      source === 'telegram'
+        ? `Được ${assignerName} phân công qua Telegram @${botUsername}${cleanUsername ? ` (@${cleanUsername})` : ''}`
+        : `Được ${assignerName} phân công trên Web${cleanUsername ? ` (@${cleanUsername})` : ''}`;
+
+    await persistIncidentUpdate(incidentId, {
+      status: 'in_progress',
+      acceptedBy: technicianDisplay,
+      acceptedAt: nowIso,
+      acceptanceNotes
+    });
+
+    const updatedIncident: IncidentTelegramPayload & { id: string; telegramMessageId?: number; telegramChatId?: string } = {
+      ...cached,
+      ...incident,
+      id: incidentId,
+      acceptedBy: technicianDisplay,
+      acceptedAt: nowIso,
+      telegramMessageId: targetMsgId,
+      telegramChatId: targetChatId || incident.telegramChatId
+    };
+    rememberIncident(incidentId, updatedIncident);
+
+    if (!targetChatId) {
+      return {
+        ok: false,
+        noChatId: true,
+        error: 'Chưa cấu hình Telegram Chat ID người nhận thông báo.'
+      };
+    }
+
+    const cardResult = await sendIncidentCard({
+      incident: updatedIncident,
+      eventType: 'accepted',
+      chatId: targetChatId,
+      technicianName: technicianDisplay
+    });
+
+    if (!cardResult.ok) {
+      return cardResult;
+    }
+
+    const replyToMsgId = cardResult.messageId || targetMsgId;
+    const mentionHTML = formatTelegramMentionHTML(cleanAssigneeName, cleanUsername, assigneeTelegramUserId);
+    const locationDisplay = escapeTelegramHTML(
+      formatRoomLocation(updatedIncident.room, updatedIncident.lectureHall, updatedIncident.faculty)
+    );
+    const deviceDisplay = escapeTelegramHTML(
+      updatedIncident.deviceName || 'Thiết bị phòng học'
+    );
+    const sevBadge = formatSeverityBadge(updatedIncident.severity);
+
+    const pingText =
+      `📣 <b>PHÂN CÔNG XỬ LÝ SỰ CỐ</b>\n` +
+      `👤 <b>Kỹ thuật viên được giao:</b> ${mentionHTML}\n` +
+      `💻 <b>Thiết bị:</b> ${deviceDisplay}${updatedIncident.deviceSn && updatedIncident.deviceSn !== 'N/A' ? ` (SN: <code>${escapeTelegramHTML(updatedIncident.deviceSn)}</code>)` : ''}\n` +
+      `📍 <b>Vị trí:</b> ${locationDisplay}\n` +
+      `⚠️ <b>Mức độ:</b> ${sevBadge}\n` +
+      `👨‍💼 <b>Người phân công:</b> ${escapeTelegramHTML(assignerName)}\n` +
+      `👉 Vui lòng kiểm tra và bấm <b>[🎉 Đã Khắc Phục Xong]</b> trên thẻ sự cố sau khi hoàn tất!`;
+
+    await telegramApi('sendMessage', {
+      chat_id: targetChatId,
+      ...(replyToMsgId ? { reply_to_message_id: replyToMsgId } : {}),
+      parse_mode: 'HTML',
+      text: pingText
+    });
+
+    return {
+      ok: true,
+      sentToChatId: targetChatId,
+      messageId: replyToMsgId,
+      assignedTo: technicianDisplay
+    };
   }
 
   async function finalizeTelegramQrIncident(
@@ -601,6 +857,8 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
           `2️⃣ Hoặc nhắn nhanh theo cú pháp:\n` +
           `<code>/baohong [Tên phòng] - [Thiết bị] - [Mô tả lỗi]</code>\n` +
           `<i>Ví dụ: /baohong D105 - Máy chiếu - Không kết nối được</i>\n\n` +
+          `👨‍🔧 <b>Kỹ thuật viên đăng ký nhận phân công:</b>\n` +
+          `Nhắn <code>/dangky</code> trong nhóm để tự thêm tên &amp; @username vào nút <b>[👤 Phân công tiếp nhận]</b>.\n\n` +
           `🔑 <b>Chat ID của cuộc trò chuyện này:</b> <code>${escapeTelegramHTML(chatId)}</code>`
       });
       return;
@@ -718,9 +976,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         text: acceptedHTML,
         parse_mode: 'HTML',
         reply_markup: {
-          inline_keyboard: [
-            [{ text: '🎉 Đã Khắc Phục Xong', callback_data: `resolve:${incidentId}` }]
-          ]
+          inline_keyboard: getIncidentInlineKeyboard(incidentId, 'accepted')
         }
       });
 
@@ -728,6 +984,195 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         callback_query_id: callbackId,
         text: `⚙️ ${technicianName} đã tiếp nhận xử lý sự cố!`
       });
+      return;
+    }
+
+    // 1b. Team lead clicked [👤 Phân công tiếp nhận] or [👤 Phân công lại]
+    if (data.startsWith('assignmenu:')) {
+      const incidentId = data.slice('assignmenu:'.length).trim();
+      await loadConfigFromFirestore();
+      const members = [...cachedTeamMembers];
+      assignMenuSnapshots.set(`${chatId}:${incidentId}`, members);
+
+      let incident = await getIncidentById(incidentId);
+      if (!incident) {
+        incident = {
+          id: incidentId,
+          deviceName: 'Thiết bị phòng học',
+          room: 'Phòng học DUE',
+          reporterName: 'Cán Bộ Khoa / Giảng Đường',
+          severity: 'low'
+        };
+      }
+
+      const pickerRows: Array<Array<{ text: string; callback_data: string }>> = [];
+      for (let i = 0; i < members.length; i += 2) {
+        const row: Array<{ text: string; callback_data: string }> = [];
+        const m1 = members[i];
+        row.push({
+          text: `👤 ${m1.name}${m1.username ? ` (@${m1.username})` : ''}`.slice(0, 60),
+          callback_data: `assign:${incidentId}:${i}`
+        });
+        if (members[i + 1]) {
+          const m2 = members[i + 1];
+          row.push({
+            text: `👤 ${m2.name}${m2.username ? ` (@${m2.username})` : ''}`.slice(0, 60),
+            callback_data: `assign:${incidentId}:${i + 1}`
+          });
+        }
+        pickerRows.push(row);
+      }
+
+      pickerRows.push([
+        { text: '✏️ Nhập tên / @username khác', callback_data: `assigncustom:${incidentId}` }
+      ]);
+      pickerRows.push([
+        { text: '⬅️ Quay lại', callback_data: `assignback:${incidentId}` }
+      ]);
+
+      const locationDisplay = escapeTelegramHTML(
+        formatRoomLocation(incident.room, incident.lectureHall, incident.faculty)
+      );
+      const deviceDisplay = escapeTelegramHTML(incident.deviceName || 'Thiết bị phòng học');
+      const headerHint =
+        members.length > 0
+          ? `👇 <b>Chọn kỹ thuật viên phụ trách sự cố này:</b>`
+          : `ℹ️ <i>Chưa có thành viên đăng ký (/dangky). Hãy bấm nút nhập tên hoặc thêm thành viên trong Cấu hình Bot trên Web:</i>`;
+
+      await telegramApi('editMessageText', {
+        chat_id: chatId,
+        message_id: messageId,
+        parse_mode: 'HTML',
+        text:
+          `👤 <b>PHÂN CÔNG KỸ THUẬT VIÊN TIẾP NHẬN</b>\n\n` +
+          `💻 <b>Thiết bị:</b> ${deviceDisplay}${incident.deviceSn && incident.deviceSn !== 'N/A' ? ` (SN: <code>${escapeTelegramHTML(incident.deviceSn)}</code>)` : ''}\n` +
+          `📍 <b>Vị trí:</b> ${locationDisplay}\n` +
+          `⚠️ <b>Mức độ:</b> ${formatSeverityBadge(incident.severity)}\n\n` +
+          headerHint,
+        reply_markup: { inline_keyboard: pickerRows }
+      });
+
+      await telegramApi('answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: 'Chọn kỹ thuật viên cần phân công'
+      });
+      return;
+    }
+
+    // 1c. Team lead selected a team member button [👤 Tên (@username)]
+    if (data.startsWith('assign:')) {
+      const rest = data.slice('assign:'.length);
+      const lastColon = rest.lastIndexOf(':');
+      const incidentId = lastColon !== -1 ? rest.slice(0, lastColon).trim() : rest.trim();
+      const idx = lastColon !== -1 ? Number(rest.slice(lastColon + 1)) : -1;
+
+      const snapshotList = assignMenuSnapshots.get(`${chatId}:${incidentId}`) || cachedTeamMembers;
+      const member = idx >= 0 && idx < snapshotList.length ? snapshotList[idx] : null;
+      if (!member) {
+        await telegramApi('answerCallbackQuery', {
+          callback_query_id: callbackId,
+          text: 'Danh sách thành viên đã thay đổi, vui lòng bấm Phân công lại.'
+        });
+        return;
+      }
+
+      const assignerName = getTelegramUserDisplayName(callbackQuery.from);
+      await assignIncidentAndNotify({
+        incidentId,
+        assigneeName: member.name,
+        assigneeUsername: member.username,
+        assigneeTelegramUserId: member.telegramUserId,
+        assignerName,
+        chatId,
+        messageId,
+        source: 'telegram'
+      });
+
+      assignMenuSnapshots.delete(`${chatId}:${incidentId}`);
+      await telegramApi('answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: `✅ Đã phân công cho ${member.name}!`
+      });
+      return;
+    }
+
+    // 1d. Team lead clicked [✏️ Nhập tên / @username khác]
+    if (data.startsWith('assigncustom:')) {
+      const incidentId = data.slice('assigncustom:'.length).trim();
+      const assignerName = getTelegramUserDisplayName(callbackQuery.from);
+      pendingAssignSessions.set(`${chatId}:${userId}`, {
+        incidentId,
+        chatId,
+        messageId,
+        assignerName,
+        createdAt: Date.now()
+      });
+
+      await telegramApi('answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: 'Hãy gửi tin nhắn tên và @username kỹ thuật viên!'
+      });
+
+      await telegramApi('sendMessage', {
+        chat_id: chatId,
+        reply_to_message_id: messageId,
+        parse_mode: 'HTML',
+        text:
+          `✏️ <b>Nhập tên kỹ thuật viên được phân công</b> (kèm <code>@username</code> nếu có)\n` +
+          `<i>Ví dụ: Nguyễn Văn A @nguyenvana</i> hoặc <i>Trần Văn B</i>\n\n` +
+          `Tin nhắn tiếp theo của bạn sẽ giao sự cố này, cập nhật biên bản sang <b>⚙️ TIẾP NHẬN XỬ LÝ</b> và tag thông báo trực tiếp tới người được giao.`
+      });
+      return;
+    }
+
+    // 1e. Team lead clicked [⬅️ Quay lại] from assignment picker
+    if (data.startsWith('assignback:')) {
+      const incidentId = data.slice('assignback:'.length).trim();
+      assignMenuSnapshots.delete(`${chatId}:${incidentId}`);
+      const incident: IncidentTelegramPayload & {
+        id: string;
+        status?: string;
+        telegramMessageId?: number;
+        telegramChatId?: string;
+      } = (await getIncidentById(incidentId)) || {
+        id: incidentId,
+        deviceName: 'Thiết bị phòng học',
+        room: 'Phòng học DUE',
+        reporterName: 'Cán Bộ Khoa / Giảng Đường',
+        severity: 'low',
+        status: 'open'
+      };
+
+      const incStatus = incident.status;
+      const eventType: 'new' | 'accepted' | 'resolved' =
+        incStatus === 'resolved'
+          ? 'resolved'
+          : incStatus === 'in_progress' || Boolean(incident.acceptedBy)
+          ? 'accepted'
+          : 'new';
+
+      const restoredHTML = buildIncidentTelegramHTML(incident, eventType, {
+        technicianName: eventType === 'resolved' ? incident.responderName : incident.acceptedBy,
+        resolutionNotes: incident.resolutionNotes,
+        timestamp:
+          eventType === 'resolved'
+            ? incident.resolvedAt || new Date()
+            : eventType === 'accepted'
+            ? incident.acceptedAt || new Date()
+            : incident.reportedAt || new Date()
+      });
+
+      await telegramApi('editMessageText', {
+        chat_id: chatId,
+        message_id: messageId,
+        text: restoredHTML,
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: getIncidentInlineKeyboard(incidentId, eventType)
+        }
+      });
+
+      await telegramApi('answerCallbackQuery', { callback_query_id: callbackId });
       return;
     }
 
@@ -965,6 +1410,9 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
     for (const [k, s] of pendingNoteSessions.entries()) {
       if (now - s.createdAt > 15 * 60 * 1000) pendingNoteSessions.delete(k);
     }
+    for (const [k, s] of pendingAssignSessions.entries()) {
+      if (now - s.createdAt > 15 * 60 * 1000) pendingAssignSessions.delete(k);
+    }
 
     // Command: /start [payload]
     if (text.startsWith('/start')) {
@@ -979,6 +1427,55 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         chat_id: chatId,
         parse_mode: 'HTML',
         text: `🔑 <b>Chat ID của cuộc trò chuyện này:</b> <code>${escapeTelegramHTML(chatId)}</code>`
+      });
+      return;
+    }
+
+    // Command: /dangky [optional custom Name @username]
+    if (text.toLowerCase().startsWith('/dangky')) {
+      const argText = text.replace(/^\/dangky(@\S+)?/i, '').trim();
+      const usernameMatch = argText.match(/@([A-Za-z0-9_]{3,})/);
+      const parsedUsername = usernameMatch ? usernameMatch[1] : msg.from?.username || '';
+      const parsedName = argText
+        ? argText.replace(/@[A-Za-z0-9_]+/g, '').trim()
+        : [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(' ').trim();
+      const finalName =
+        parsedName || (parsedUsername ? `@${parsedUsername}` : `Kỹ thuật viên #${userId}`);
+
+      const { member } = await upsertTeamMember({
+        name: finalName,
+        username: parsedUsername,
+        telegramUserId: msg.from?.id ? String(msg.from.id) : undefined
+      });
+
+      await telegramApi('sendMessage', {
+        chat_id: chatId,
+        reply_to_message_id: msg.message_id,
+        parse_mode: 'HTML',
+        text:
+          `✅ Đã thêm ${formatTelegramMentionHTML(member.name, member.username, member.telegramUserId)} vào danh sách <b>Thành viên nhóm cho nút Phân công tiếp nhận</b>!\n` +
+          `Từ giờ khi có sự cố mới, tổ trưởng có thể bấm chọn tên bạn ngay trên nút <b>[👤 Phân công tiếp nhận]</b> và trên Web.`
+      });
+      return;
+    }
+
+    // Pending custom technician assignment
+    const pendingAssign = pendingAssignSessions.get(sessionKey);
+    if (pendingAssign && !text.startsWith('/')) {
+      pendingAssignSessions.delete(sessionKey);
+      const usernameMatch = text.match(/@([A-Za-z0-9_]{3,})/);
+      const parsedUsername = usernameMatch ? usernameMatch[1] : '';
+      const parsedName = text.replace(/@[A-Za-z0-9_]+/g, '').replace(/\s+/g, ' ').trim();
+      const finalName = parsedName || (parsedUsername ? `@${parsedUsername}` : text);
+
+      await assignIncidentAndNotify({
+        incidentId: pendingAssign.incidentId,
+        assigneeName: finalName,
+        assigneeUsername: parsedUsername || undefined,
+        assignerName: pendingAssign.assignerName,
+        chatId: pendingAssign.chatId,
+        messageId: pendingAssign.messageId,
+        source: 'telegram'
       });
       return;
     }
@@ -1225,15 +1722,17 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         chatId: resolveChatId(),
         mode: !botInfo ? 'idle' : webhookUrlActive ? 'webhook' : pollingActive ? 'polling' : 'idle',
         webhookInfo,
-        recentChats: Array.from(recentChats.values())
+        recentChats: Array.from(recentChats.values()),
+        teamMembers: cachedTeamMembers
       });
     });
 
-    // 2. Save Telegram Configuration (Chat ID + optional Bot Token -> Firestore & memory)
+    // 2. Save Telegram Configuration (Chat ID + optional Bot Token + optional Team Members -> Firestore & memory)
     app.post('/api/telegram/config', async (req: Request, res: Response) => {
       try {
         const incomingChatId = sanitizePlainText(req.body?.chatId, 64);
         const incomingToken = normalizeTelegramToken(req.body?.botToken);
+        const hasTeamMembers = Array.isArray(req.body?.teamMembers);
 
         if (incomingChatId && !isValidTelegramChatId(incomingChatId)) {
           return res.status(400).json({
@@ -1263,12 +1762,17 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
           cachedChatId = incomingChatId;
         }
 
+        if (hasTeamMembers) {
+          cachedTeamMembers = normalizeTeamMembersList(req.body.teamMembers);
+        }
+
         const db = getFirestoreDb();
         if (db) {
           try {
             const payload: Record<string, any> = { updatedAt: new Date().toISOString() };
             if (incomingChatId) payload.telegramChatId = incomingChatId;
             if (incomingToken) payload.telegramBotToken = incomingToken;
+            if (hasTeamMembers) payload.telegramTeamMembers = cachedTeamMembers;
             await setDoc(doc(db, 'settings', 'app_config'), payload, { merge: true });
           } catch (dbErr) {
             console.warn('[Telegram] Saved in runtime memory; Firestore sync warning:', dbErr);
@@ -1283,10 +1787,65 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
           chatId: resolveChatId(),
           tokenConfigured: Boolean(resolveToken().token),
           tokenValid: Boolean(resolveToken().token),
-          mode: webhookUrlActive ? 'webhook' : pollingActive ? 'polling' : 'idle'
+          mode: webhookUrlActive ? 'webhook' : pollingActive ? 'polling' : 'idle',
+          teamMembers: cachedTeamMembers
         });
       } catch (err: any) {
         res.status(500).json({ error: err?.message || 'Không thể lưu cấu hình Telegram' });
+      }
+    });
+
+    // 2b. Assign Incident from Web UI -> Update Telegram card + tag @username
+    app.post('/api/telegram/assign', async (req: Request, res: Response) => {
+      try {
+        await loadConfigFromFirestore();
+        const {
+          incident,
+          incidentId,
+          technicianName,
+          technicianUsername,
+          technicianTelegramUserId,
+          assignedBy,
+          chatId
+        } = req.body || {};
+
+        const cleanTechName = sanitizePlainText(technicianName, 100);
+        const cleanTechUsername = normalizeTelegramUsername(technicianUsername);
+        if (!cleanTechName && !cleanTechUsername) {
+          return res.status(400).json({ error: 'Vui lòng cung cấp tên hoặc @username kỹ thuật viên.' });
+        }
+
+        const targetIncidentId =
+          sanitizePlainText(incidentId || incident?.id, 80) || `INC-${Date.now().toString().slice(-6)}`;
+        const assignerLabel = sanitizePlainText(assignedBy, 120) || 'Quản trị viên (Web DUE)';
+
+        const result = await assignIncidentAndNotify({
+          incidentId: targetIncidentId,
+          incident,
+          assigneeName: cleanTechName || `@${cleanTechUsername}`,
+          assigneeUsername: cleanTechUsername || undefined,
+          assigneeTelegramUserId: sanitizePlainText(technicianTelegramUserId, 32) || undefined,
+          assignerName: assignerLabel,
+          chatId,
+          source: 'web'
+        });
+
+        if (!result.ok) {
+          return res.status(400).json({
+            error: formatTelegramApiError((result as any).error),
+            noChatId: (result as any).noChatId || false
+          });
+        }
+
+        res.json({
+          success: true,
+          sentToChatId: (result as any).sentToChatId,
+          messageId: (result as any).messageId,
+          assignedTo: (result as any).assignedTo
+        });
+      } catch (err: any) {
+        console.error('[Telegram] /api/telegram/assign error:', err);
+        res.status(500).json({ error: err?.message || 'Lỗi đồng bộ phân công sang Telegram' });
       }
     });
 
