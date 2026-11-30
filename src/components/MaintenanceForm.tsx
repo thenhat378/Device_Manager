@@ -258,10 +258,10 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
       if (res.ok) {
         const data = await res.json();
         setTelegramServerStatus({
-          hasToken: Boolean(data.hasToken),
+          hasToken: Boolean(data.tokenValid),
           botUsername: data.botUsername || TELEGRAM_BOT_USERNAME,
-          pollingActive: Boolean(data.pollingActive),
-          webhookUrl: data.webhookUrl || '',
+          pollingActive: data.mode === 'polling',
+          webhookUrl: data.webhookInfo?.url || '',
         });
         if (data.chatId && !telegramChatId) {
           setTelegramChatId(data.chatId);
@@ -393,7 +393,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
             reporterName: currentUser?.name || 'Cán Bộ Khoa / Giảng Đường',
             description: 'Kiểm tra kết nối 2 chiều với Telegram Bot @' + TELEGRAM_BOT_USERNAME,
           },
-          action: 'new',
+          eventType: 'new',
         })
       });
       const data = await res.json();

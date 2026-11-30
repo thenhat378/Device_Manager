@@ -61,9 +61,42 @@ const QUICK_FAULTS = [
   'Hư hỏng thiết bị cần kiểm tra gấp'
 ];
 
+function normalizeTelegramToken(raw?: string | null): string {
+  if (!raw || typeof raw !== 'string') return '';
+  return raw
+    .trim()
+    .replace(/^["'`]+|["'`]+$/g, '')
+    .replace(/^bot(?=\d{5,15}:)/i, '')
+    .trim();
+}
+
 function isDeprecatedToken(token?: string | null): boolean {
-  if (!token) return true;
-  return DEPRECATED_TOKEN_PREFIXES.some(prefix => token.trim().startsWith(prefix));
+  const cleaned = normalizeTelegramToken(token);
+  if (!cleaned) return true;
+  return DEPRECATED_TOKEN_PREFIXES.some(prefix => cleaned.startsWith(prefix));
+}
+
+function isValidTelegramTokenFormat(token?: string | null): boolean {
+  const cleaned = normalizeTelegramToken(token);
+  if (!cleaned || isDeprecatedToken(cleaned)) return false;
+  return /^\d{5,15}:[A-Za-z0-9_-]{20,}$/.test(cleaned);
+}
+
+function isValidTelegramChatId(chatId?: string | null): boolean {
+  if (!chatId || typeof chatId !== 'string') return false;
+  const cleaned = chatId.trim();
+  return /^-?\d{5,20}$/.test(cleaned) || /^@[A-Za-z0-9_]{4,}$/.test(cleaned);
+}
+
+function formatTelegramApiError(description?: string): string {
+  const raw = (description || '').trim();
+  if (/unauthorized/i.test(raw)) {
+    return 'Telegram từ chối xác thực (Unauthorized): Mã Bot Token hiện tại sai hoặc đã bị thu hồi trên @BotFather. Hãy lấy token mới từ @BotFather, dán vào ô "Cập nhật Bot Token" trong Cấu Hình Bot Telegram rồi bấm Lưu Cấu Hình.';
+  }
+  if (/chat not found/i.test(raw)) {
+    return 'Không tìm thấy Chat ID nhận tin. Hãy mở @CSVC_DUE_bot trên Telegram bấm START (hoặc thêm bot vào nhóm kỹ thuật và gửi /id) rồi bấm Quét Chat ID Tự Động.';
+  }
+  return raw || 'Lỗi từ Telegram API';
 }
 
 function sanitizePlainText(input: unknown, maxLen = 500): string {
@@ -140,15 +173,12 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       const snap = await getDoc(doc(db, 'settings', 'app_config'));
       if (snap.exists()) {
         const data = snap.data() as any;
-        if (data?.telegramChatId && typeof data.telegramChatId === 'string') {
+        if (data?.telegramChatId && isValidTelegramChatId(data.telegramChatId)) {
           cachedChatId = data.telegramChatId.trim();
         }
-        if (
-          data?.telegramBotToken &&
-          typeof data.telegramBotToken === 'string' &&
-          !isDeprecatedToken(data.telegramBotToken)
-        ) {
-          cachedRuntimeToken = data.telegramBotToken.trim();
+        const storedToken = normalizeTelegramToken(data?.telegramBotToken);
+        if (isValidTelegramTokenFormat(storedToken)) {
+          cachedRuntimeToken = storedToken;
         }
       }
     } catch (err) {
@@ -157,21 +187,24 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
   }
 
   function resolveToken(): { token: string; source: 'env' | 'config' | 'none' } {
-    const envToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
-    if (envToken && !isDeprecatedToken(envToken)) {
-      return { token: envToken, source: 'env' };
+    // Verified runtime/Firestore config token takes priority so updating via UI immediately overrides a stale/revoked secret
+    const configToken = normalizeTelegramToken(cachedRuntimeToken);
+    if (isValidTelegramTokenFormat(configToken)) {
+      return { token: configToken, source: 'config' };
     }
-    if (cachedRuntimeToken && !isDeprecatedToken(cachedRuntimeToken)) {
-      return { token: cachedRuntimeToken, source: 'config' };
+    const envToken = normalizeTelegramToken(process.env.TELEGRAM_BOT_TOKEN);
+    if (isValidTelegramTokenFormat(envToken)) {
+      return { token: envToken, source: 'env' };
     }
     return { token: '', source: 'none' };
   }
 
   function resolveChatId(override?: string): string {
     const cleanOverride = sanitizePlainText(override, 64);
-    if (cleanOverride) return cleanOverride;
-    if (cachedChatId) return cachedChatId;
-    return (process.env.TELEGRAM_CHAT_ID || '').trim();
+    if (isValidTelegramChatId(cleanOverride)) return cleanOverride;
+    if (isValidTelegramChatId(cachedChatId)) return cachedChatId;
+    const envChat = (process.env.TELEGRAM_CHAT_ID || '').trim();
+    return isValidTelegramChatId(envChat) ? envChat : '';
   }
 
   async function telegramApi(method: string, body?: Record<string, any>, tokenOverride?: string) {
@@ -1080,23 +1113,41 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
     // 1. Server Telegram Status (Never leaks secret token!)
     app.get('/api/telegram/status', async (_req: Request, res: Response) => {
       await loadConfigFromFirestore();
-      const { token, source } = resolveToken();
+      let { token, source } = resolveToken();
       let webhookInfo: any = null;
       let botInfo: any = null;
+      let tokenError = '';
 
       if (token) {
-        const [meRes, whRes] = await Promise.all([
-          telegramApi('getMe'),
-          telegramApi('getWebhookInfo')
-        ]);
+        let meRes = await telegramApi('getMe', undefined, token);
+
+        // If config token failed Unauthorized, try valid env token as fallback
+        if (!meRes.ok && source === 'config') {
+          const envFallback = normalizeTelegramToken(process.env.TELEGRAM_BOT_TOKEN);
+          if (isValidTelegramTokenFormat(envFallback) && envFallback !== token) {
+            const envMe = await telegramApi('getMe', undefined, envFallback);
+            if (envMe.ok) {
+              token = envFallback;
+              source = 'env';
+              meRes = envMe;
+            }
+          }
+        }
+
         if (meRes.ok) {
           botInfo = { username: meRes.result.username, first_name: meRes.result.first_name };
           botUsername = meRes.result.username || botUsername;
+          const whRes = await telegramApi('getWebhookInfo', undefined, token);
+          if (whRes.ok) {
+            webhookInfo = whRes.result;
+            webhookUrlActive = whRes.result?.url || '';
+          }
+        } else {
+          tokenError = formatTelegramApiError(meRes.description);
         }
-        if (whRes.ok) {
-          webhookInfo = whRes.result;
-          webhookUrlActive = whRes.result?.url || '';
-        }
+      } else if ((process.env.TELEGRAM_BOT_TOKEN || '').trim()) {
+        tokenError =
+          'Biến môi trường TELEGRAM_BOT_TOKEN không đúng định dạng token của Telegram (phải có dạng 123456789:AA...). Hãy dán đúng token từ @BotFather vào ô Bot Token bên dưới.';
       }
 
       res.json({
@@ -1104,9 +1155,11 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         botUsername,
         botInfo,
         tokenConfigured: Boolean(token),
+        tokenValid: Boolean(botInfo),
+        tokenError,
         tokenSource: source,
         chatId: resolveChatId(),
-        mode: webhookUrlActive ? 'webhook' : pollingActive ? 'polling' : 'idle',
+        mode: !botInfo ? 'idle' : webhookUrlActive ? 'webhook' : pollingActive ? 'polling' : 'idle',
         webhookInfo,
         recentChats: Array.from(recentChats.values())
       });
@@ -1116,13 +1169,26 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
     app.post('/api/telegram/config', async (req: Request, res: Response) => {
       try {
         const incomingChatId = sanitizePlainText(req.body?.chatId, 64);
-        const incomingToken = sanitizePlainText(req.body?.botToken, 128);
+        const incomingToken = normalizeTelegramToken(req.body?.botToken);
+
+        if (incomingChatId && !isValidTelegramChatId(incomingChatId)) {
+          return res.status(400).json({
+            error:
+              'Chat ID không hợp lệ. Chat ID của Telegram phải là dãy số (VD: 123456789 hoặc -1001234567890) hoặc @tenkenh.'
+          });
+        }
 
         if (incomingToken) {
+          if (!isValidTelegramTokenFormat(incomingToken)) {
+            return res.status(400).json({
+              error:
+                'Định dạng Bot Token không hợp lệ. Token do @BotFather cấp phải có dạng 1234567890:AA...'
+            });
+          }
           const checkMe = await telegramApi('getMe', undefined, incomingToken);
           if (!checkMe.ok) {
             return res.status(400).json({
-              error: `Bot Token không hợp lệ: ${checkMe.description || 'Telegram từ chối xác thực'}`
+              error: formatTelegramApiError(checkMe.description)
             });
           }
           cachedRuntimeToken = incomingToken;
@@ -1135,10 +1201,14 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
 
         const db = getFirestoreDb();
         if (db) {
-          const payload: Record<string, any> = { updatedAt: new Date().toISOString() };
-          if (incomingChatId) payload.telegramChatId = incomingChatId;
-          if (incomingToken) payload.telegramBotToken = incomingToken;
-          await setDoc(doc(db, 'settings', 'app_config'), payload, { merge: true });
+          try {
+            const payload: Record<string, any> = { updatedAt: new Date().toISOString() };
+            if (incomingChatId) payload.telegramChatId = incomingChatId;
+            if (incomingToken) payload.telegramBotToken = incomingToken;
+            await setDoc(doc(db, 'settings', 'app_config'), payload, { merge: true });
+          } catch (dbErr) {
+            console.warn('[Telegram] Saved in runtime memory; Firestore sync warning:', dbErr);
+          }
         }
 
         await syncBotIdentityAndTransport();
@@ -1148,6 +1218,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
           botUsername,
           chatId: resolveChatId(),
           tokenConfigured: Boolean(resolveToken().token),
+          tokenValid: Boolean(resolveToken().token),
           mode: webhookUrlActive ? 'webhook' : pollingActive ? 'polling' : 'idle'
         });
       } catch (err: any) {
@@ -1175,7 +1246,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
 
           if (!result.ok) {
             return res.status(400).json({
-              error: result.error || 'Không gửi được tin nhắn Telegram',
+              error: formatTelegramApiError(result.error),
               noChatId: result.noChatId || false
             });
           }
@@ -1190,7 +1261,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         const targetChatId = resolveChatId(chatId);
         if (!targetChatId) {
           return res.status(400).json({
-            error: 'Chưa cấu hình Telegram Chat ID người nhận',
+            error: 'Chưa cấu hình Telegram Chat ID hợp lệ (dạng số như -100... hoặc 123456789). Hãy bấm Tự động quét Chat ID.',
             noChatId: true
           });
         }
@@ -1206,7 +1277,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         });
 
         if (!sendRes.ok) {
-          return res.status(400).json({ error: sendRes.description || 'Lỗi từ Telegram API' });
+          return res.status(400).json({ error: formatTelegramApiError(sendRes.description) });
         }
 
         res.json({ success: true, sentToChatId: targetChatId, result: sendRes.result });

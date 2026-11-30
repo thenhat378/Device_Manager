@@ -27,6 +27,8 @@ interface TelegramConfigModalProps {
 interface TelegramServerStatus {
   botUsername: string;
   tokenConfigured: boolean;
+  tokenValid?: boolean;
+  tokenError?: string;
   tokenSource: 'env' | 'config' | 'none';
   chatId: string;
   mode: 'webhook' | 'polling' | 'idle';
@@ -332,28 +334,32 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
               {/* Live Status Banner */}
               <div
                 className={`p-3.5 rounded-xl border flex items-start gap-3 ${
-                  serverStatus?.tokenConfigured && chatId
+                  serverStatus?.tokenValid && chatId
                     ? 'bg-emerald-50/80 border-emerald-200 text-emerald-900'
+                    : serverStatus?.tokenError
+                    ? 'bg-rose-50/90 border-rose-200 text-rose-900'
                     : 'bg-amber-50/80 border-amber-200 text-amber-900'
                 }`}
               >
-                {serverStatus?.tokenConfigured && chatId ? (
+                {serverStatus?.tokenValid && chatId ? (
                   <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
                 ) : (
-                  <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                  <AlertCircle className={`w-5 h-5 shrink-0 mt-0.5 ${serverStatus?.tokenError ? 'text-rose-600' : 'text-amber-600'}`} />
                 )}
                 <div className="flex-1 space-y-1">
                   <div className="font-bold text-[13px] flex flex-wrap items-center justify-between gap-2">
                     <span>
                       {loadingStatus
                         ? 'Đang kiểm tra kết nối máy chủ Telegram...'
-                        : serverStatus?.tokenConfigured
+                        : serverStatus?.tokenValid
                         ? chatId
-                          ? `Đã kết nối @${botUsername} • Chat ID: ${chatId}`
-                          : `Bot @${botUsername} sẵn sàng — Cần chọn Chat ID nhận thông báo`
+                          ? `Đã xác thực @${botUsername} • Chat ID: ${chatId}`
+                          : `Bot @${botUsername} đã xác thực — Cần chọn Chat ID nhận thông báo`
+                        : serverStatus?.tokenError
+                        ? `Lỗi xác thực Bot Token (Unauthorized)`
                         : `Chưa kích hoạt Bot Token cho @${botUsername}`}
                     </span>
-                    {serverStatus?.mode && serverStatus.mode !== 'idle' && (
+                    {serverStatus?.tokenValid && serverStatus?.mode && serverStatus.mode !== 'idle' && (
                       <span className="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-bold uppercase">
                         {serverStatus.mode === 'webhook'
                           ? 'Webhook 2 Chiều'
@@ -362,11 +368,13 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
                     )}
                   </div>
                   <p className="text-[11px] opacity-90">
-                    {serverStatus?.tokenSource === 'env'
-                      ? 'Bot Token đang được bảo vệ an toàn qua biến môi trường server (TELEGRAM_BOT_TOKEN).'
+                    {serverStatus?.tokenError
+                      ? serverStatus.tokenError
+                      : serverStatus?.tokenSource === 'env'
+                      ? 'Bot Token đang được xác thực qua biến môi trường server (TELEGRAM_BOT_TOKEN).'
                       : serverStatus?.tokenSource === 'config'
-                      ? 'Bot Token đang đồng bộ qua cấu hình máy chủ (khuyến nghị đặt TELEGRAM_BOT_TOKEN trong Settings -> Secrets).'
-                      : 'Hãy thêm TELEGRAM_BOT_TOKEN trong Settings -> Secrets hoặc nhập Bot Token phía dưới để kích hoạt @CSVC_DUE_bot.'}
+                      ? 'Bot Token đã được xác thực và lưu trên máy chủ.'
+                      : 'Hãy dán Bot Token từ @BotFather vào ô phía dưới rồi bấm "Lưu Cấu Hình" để kích hoạt @CSVC_DUE_bot.'}
                   </p>
                 </div>
               </div>
