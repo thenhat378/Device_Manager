@@ -51,21 +51,6 @@ interface PendingNoteSession {
   createdAt: number;
 }
 
-interface TelegramTechnician {
-  id: string;
-  name: string;
-  username?: string;
-  telegramUserId?: string;
-}
-
-interface PendingAssignSession {
-  incidentId: string;
-  chatId: string;
-  messageId: number;
-  assignerName: string;
-  createdAt: number;
-}
-
 const DEPRECATED_TOKEN_PREFIXES = ['8611136413:', '8715568190:'];
 
 const QUICK_FAULTS = [
@@ -150,113 +135,6 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
   const incidentCache = new Map<string, IncidentTelegramPayload & { telegramMessageId?: number; telegramChatId?: string }>();
   const qrSessions = new Map<string, QrReportSession>();
   const pendingNoteSessions = new Map<string, PendingNoteSession>();
-  const pendingAssignSessions = new Map<string, PendingAssignSession>();
-  const assignPickerCache = new Map<string, { candidates: TelegramTechnician[]; createdAt: number }>();
-  const knownGroupMembers = new Map<string, TelegramTechnician>();
-  let configuredTechnicians: TelegramTechnician[] = [];
-
-  function sanitizeTechniciansList(input: unknown): TelegramTechnician[] {
-    if (!Array.isArray(input)) return [];
-    const seen = new Set<string>();
-    const result: TelegramTechnician[] = [];
-    for (const item of input) {
-      if (!item || typeof item !== 'object') continue;
-      const name = sanitizePlainText((item as any).name, 80);
-      if (!name) continue;
-      const rawUser = sanitizePlainText((item as any).username, 64).replace(/^@+/, '');
-      const tgId = sanitizePlainText((item as any).telegramUserId, 32);
-      const key = (rawUser || name).toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      result.push({
-        id: sanitizePlainText((item as any).id, 64) || `tech_${result.length + 1}_${Date.now()}`,
-        name,
-        username: rawUser || undefined,
-        telegramUserId: tgId || undefined
-      });
-      if (result.length >= 30) break;
-    }
-    return result;
-  }
-
-  function formatTechnicianLabel(name: string, username?: string): string {
-    const cleanName = sanitizePlainText(name, 100) || 'Kỹ thuật viên';
-    const cleanUser = sanitizePlainText(username, 64).replace(/^@+/, '');
-    const withTag =
-      cleanUser && !cleanName.toLowerCase().includes(`@${cleanUser.toLowerCase()}`)
-        ? `${cleanName} (@${cleanUser})`
-        : cleanName;
-    return withTag.includes('Kỹ thuật DUE') ? withTag : `${withTag} (Kỹ thuật DUE)`;
-  }
-
-  function recordMemberFromUser(from: any) {
-    if (!from || from.is_bot || !from.id) return;
-    const tgId = String(from.id);
-    const fullName = [from.first_name, from.last_name].filter(Boolean).join(' ').trim();
-    const username = typeof from.username === 'string' ? from.username.replace(/^@+/, '').trim() : '';
-    const displayName = fullName || (username ? `@${username}` : `KTV #${tgId}`);
-    knownGroupMembers.set(tgId, {
-      id: `tg_${tgId}`,
-      name: displayName,
-      username: username || undefined,
-      telegramUserId: tgId
-    });
-  }
-
-  async function getCandidateTechnicians(chatId?: string): Promise<TelegramTechnician[]> {
-    const merged: TelegramTechnician[] = [];
-    const seen = new Set<string>();
-
-    const pushUnique = (tech: TelegramTechnician) => {
-      const key = (tech.telegramUserId || tech.username || tech.name).toLowerCase();
-      if (!tech.name || seen.has(key)) return;
-      seen.add(key);
-      merged.push(tech);
-    };
-
-    // 1. Admin-configured technicians (stored in settings/app_config)
-    for (const t of configuredTechnicians) pushUnique(t);
-
-    // 2. Group admins fetched live from Telegram (if in a group/supergroup)
-    if (chatId && chatId.startsWith('-')) {
-      try {
-        const adminsRes = await telegramApi('getChatAdministrators', { chat_id: chatId });
-        if (adminsRes.ok && Array.isArray(adminsRes.result)) {
-          for (const member of adminsRes.result) {
-            if (member?.user && !member.user.is_bot) {
-              recordMemberFromUser(member.user);
-            }
-          }
-        }
-      } catch {
-        // Ignore if not a group or insufficient permissions
-      }
-    }
-
-    // 3. Auto-discovered group members who interacted with the bot
-    for (const m of knownGroupMembers.values()) pushUnique(m);
-
-    return merged.slice(0, 12);
-  }
-
-  function buildIncidentKeyboard(incId: string, eventType: 'new' | 'accepted' | 'resolved') {
-    if (eventType === 'new') {
-      return [
-        [
-          { text: '✅ Tiếp Nhận Xử Lý', callback_data: `accept:${incId}` },
-          { text: '🎉 Đã Khắc Phục Xong', callback_data: `resolve:${incId}` }
-        ],
-        [{ text: '👤 Phân công tiếp nhận', callback_data: `assign:${incId}` }]
-      ];
-    }
-    if (eventType === 'accepted') {
-      return [
-        [{ text: '🎉 Đã Khắc Phục Xong', callback_data: `resolve:${incId}` }],
-        [{ text: '👤 Phân công lại', callback_data: `assign:${incId}` }]
-      ];
-    }
-    return [];
-  }
 
   function rememberIncident(
     id: string,
@@ -271,9 +149,6 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
   }
 
   function recordChatFromMessage(msg: any) {
-    if (msg?.from) {
-      recordMemberFromUser(msg.from);
-    }
     if (!msg?.chat?.id) return;
     const chat = msg.chat;
     const id = String(chat.id);
@@ -304,9 +179,6 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         const storedToken = normalizeTelegramToken(data?.telegramBotToken);
         if (isValidTelegramTokenFormat(storedToken)) {
           cachedRuntimeToken = storedToken;
-        }
-        if (Array.isArray(data?.telegramTechnicians)) {
-          configuredTechnicians = sanitizeTechniciansList(data.telegramTechnicians);
         }
       }
     } catch (err) {
@@ -497,7 +369,17 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
           : mergedIncident.resolvedAt || new Date()
     });
 
-    const inlineKeyboard = buildIncidentKeyboard(incId, eventType);
+    const inlineKeyboard =
+      eventType === 'new'
+        ? [
+            [
+              { text: '✅ Tiếp Nhận Xử Lý', callback_data: `accept:${incId}` },
+              { text: '🎉 Đã Khắc Phục Xong', callback_data: `resolve:${incId}` }
+            ]
+          ]
+        : eventType === 'accepted'
+        ? [[{ text: '🎉 Đã Khắc Phục Xong', callback_data: `resolve:${incId}` }]]
+        : [];
 
     const replyMarkup =
       inlineKeyboard.length > 0 ? { inline_keyboard: inlineKeyboard } : { inline_keyboard: [] };
@@ -718,124 +600,6 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
     });
   }
 
-  async function applyIncidentAssignment(params: {
-    incidentId: string;
-    assigneeName: string;
-    assigneeUsername?: string;
-    assigneeUserId?: string;
-    assignerName: string;
-    chatId?: string;
-    messageId?: number;
-  }) {
-    const {
-      incidentId,
-      assigneeName,
-      assigneeUsername,
-      assigneeUserId,
-      assignerName,
-      chatId: overrideChatId,
-      messageId: overrideMessageId
-    } = params;
-
-    const nowIso = new Date().toISOString();
-    const formattedTech = formatTechnicianLabel(assigneeName, assigneeUsername);
-    const assignNote = `Được phân công bởi ${assignerName} qua @${botUsername}`;
-
-    let incident = await getIncidentById(incidentId);
-    if (!incident) {
-      incident = {
-        id: incidentId,
-        deviceName: 'Thiết bị phòng học',
-        room: 'Phòng học DUE',
-        reporterName: 'Cán Bộ Khoa / Giảng Đường',
-        severity: 'low'
-      };
-    }
-
-    await persistIncidentUpdate(incidentId, {
-      status: 'in_progress',
-      acceptedBy: formattedTech,
-      acceptedAt: nowIso,
-      acceptanceNotes: assignNote
-    });
-
-    const targetChatId = resolveChatId(overrideChatId || incident.telegramChatId);
-    const targetMsgId = overrideMessageId || incident.telegramMessageId;
-
-    const updatedIncident = {
-      ...incident,
-      status: 'in_progress',
-      acceptedBy: formattedTech,
-      acceptedAt: nowIso,
-      acceptanceNotes: assignNote,
-      telegramMessageId: targetMsgId,
-      telegramChatId: targetChatId
-    };
-    rememberIncident(incidentId, updatedIncident);
-
-    const acceptedHTML = buildIncidentTelegramHTML(updatedIncident, 'accepted', {
-      technicianName: formattedTech,
-      timestamp: nowIso
-    });
-
-    const acceptedKeyboard = { inline_keyboard: buildIncidentKeyboard(incidentId, 'accepted') };
-
-    if (targetChatId) {
-      if (targetMsgId) {
-        await telegramApi('editMessageText', {
-          chat_id: targetChatId,
-          message_id: targetMsgId,
-          text: acceptedHTML,
-          parse_mode: 'HTML',
-          reply_markup: acceptedKeyboard
-        });
-      } else {
-        const sent = await telegramApi('sendMessage', {
-          chat_id: targetChatId,
-          text: acceptedHTML,
-          parse_mode: 'HTML',
-          reply_markup: acceptedKeyboard
-        });
-        if (sent.ok && sent.result?.message_id) {
-          rememberIncident(incidentId, {
-            ...updatedIncident,
-            telegramMessageId: sent.result.message_id,
-            telegramChatId: targetChatId
-          });
-        }
-      }
-
-      // Send a clear group mention ping so the assigned technician gets notified immediately
-      const cleanUser = (assigneeUsername || '').replace(/^@+/, '').trim();
-      const mentionHtml = cleanUser
-        ? `@${escapeTelegramHTML(cleanUser)} (<b>${escapeTelegramHTML(assigneeName)}</b>)`
-        : assigneeUserId
-        ? `<a href="tg://user?id=${escapeTelegramHTML(assigneeUserId)}">${escapeTelegramHTML(assigneeName)}</a>`
-        : `<b>${escapeTelegramHTML(assigneeName)}</b>`;
-
-      const locText = formatRoomLocation(
-        updatedIncident.room,
-        updatedIncident.lectureHall,
-        updatedIncident.faculty
-      );
-
-      await telegramApi('sendMessage', {
-        chat_id: targetChatId,
-        reply_to_message_id: targetMsgId || undefined,
-        parse_mode: 'HTML',
-        text:
-          `📢 <b>PHÂN CÔNG TIẾP NHẬN SỰ CỐ</b>\n` +
-          `👨‍🔧 Giao cho: ${mentionHtml}\n` +
-          `📍 Vị trí: <b>${escapeTelegramHTML(locText)}</b>\n` +
-          `💻 Thiết bị: ${escapeTelegramHTML(updatedIncident.deviceName || 'Thiết bị')}\n` +
-          `👤 Người phân công: ${escapeTelegramHTML(assignerName)}\n\n` +
-          `👉 <i>Sau khi sửa xong, bấm nút <b>[🎉 Đã Khắc Phục Xong]</b> ở biên bản phía trên để báo cáo hoàn tất!</i>`
-      });
-    }
-
-    return { ok: true, technicianName: formattedTech, incident: updatedIncident };
-  }
-
   async function handleCallbackQuery(callbackQuery: any) {
     const callbackId = callbackQuery.id;
     const data = String(callbackQuery.data || '');
@@ -844,140 +608,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
     const messageId = msg?.message_id;
     const userId = callbackQuery.from?.id ? String(callbackQuery.from.id) : '';
 
-    if (callbackQuery.from) {
-      recordMemberFromUser(callbackQuery.from);
-    }
     recordChatFromMessage(msg);
-
-    // 0. Supervisor clicked [👤 Phân công tiếp nhận] or [👤 Phân công lại]
-    if (data.startsWith('assign:')) {
-      const incidentId = data.slice('assign:'.length).trim();
-      const candidates = await getCandidateTechnicians(chatId);
-      assignPickerCache.set(`${chatId}:${incidentId}`, {
-        candidates,
-        createdAt: Date.now()
-      });
-
-      const pickerRows: Array<Array<{ text: string; callback_data: string }>> = [];
-      for (let i = 0; i < candidates.length; i += 2) {
-        const row: Array<{ text: string; callback_data: string }> = [];
-        const c1 = candidates[i];
-        row.push({
-          text: `👨‍🔧 ${c1.name}${c1.username ? ` (@${c1.username})` : ''}`.slice(0, 32),
-          callback_data: `assign_pick:${incidentId}:${i}`
-        });
-        if (candidates[i + 1]) {
-          const c2 = candidates[i + 1];
-          row.push({
-            text: `👨‍🔧 ${c2.name}${c2.username ? ` (@${c2.username})` : ''}`.slice(0, 32),
-            callback_data: `assign_pick:${incidentId}:${i + 1}`
-          });
-        }
-        pickerRows.push(row);
-      }
-
-      pickerRows.push([
-        { text: '✍️ Nhập tên / @username khác', callback_data: `assign_custom:${incidentId}` }
-      ]);
-      pickerRows.push([
-        { text: '⬅️ Quay lại', callback_data: `assign_back:${incidentId}` }
-      ]);
-
-      await telegramApi('editMessageReplyMarkup', {
-        chat_id: chatId,
-        message_id: messageId,
-        reply_markup: { inline_keyboard: pickerRows }
-      });
-
-      await telegramApi('answerCallbackQuery', {
-        callback_query_id: callbackId,
-        text:
-          candidates.length > 0
-            ? '👇 Chọn thành viên phân công tiếp nhận bên dưới!'
-            : 'Chưa có danh sách KTV — bấm "Nhập tên / @username khác" hoặc gõ /dangky trong nhóm!'
-      });
-      return;
-    }
-
-    // 0b. Supervisor picked a technician from inline list
-    if (data.startsWith('assign_pick:')) {
-      const rest = data.slice('assign_pick:'.length);
-      const lastColon = rest.lastIndexOf(':');
-      const incidentId = rest.slice(0, lastColon).trim();
-      const idx = Number(rest.slice(lastColon + 1));
-      const cachedPicker = assignPickerCache.get(`${chatId}:${incidentId}`);
-      const chosen = cachedPicker?.candidates?.[idx];
-
-      if (!chosen) {
-        await telegramApi('answerCallbackQuery', {
-          callback_query_id: callbackId,
-          text: 'Danh sách phân công đã hết hạn, vui lòng bấm [👤 Phân công tiếp nhận] lại.'
-        });
-        return;
-      }
-
-      const assignerName = getTelegramReporterName(callbackQuery.from);
-      await applyIncidentAssignment({
-        incidentId,
-        assigneeName: chosen.name,
-        assigneeUsername: chosen.username,
-        assigneeUserId: chosen.telegramUserId,
-        assignerName,
-        chatId,
-        messageId
-      });
-
-      await telegramApi('answerCallbackQuery', {
-        callback_query_id: callbackId,
-        text: `✅ Đã phân công cho ${chosen.name}!`
-      });
-      return;
-    }
-
-    // 0c. Supervisor wants to type a custom name or @username
-    if (data.startsWith('assign_custom:')) {
-      const incidentId = data.slice('assign_custom:'.length).trim();
-      const assignerName = getTelegramReporterName(callbackQuery.from);
-      pendingAssignSessions.set(`${chatId}:${userId}`, {
-        incidentId,
-        chatId,
-        messageId,
-        assignerName,
-        createdAt: Date.now()
-      });
-
-      await telegramApi('answerCallbackQuery', {
-        callback_query_id: callbackId,
-        text: 'Hãy nhập tên hoặc @username thành viên được phân công!'
-      });
-
-      await telegramApi('sendMessage', {
-        chat_id: chatId,
-        reply_to_message_id: messageId,
-        parse_mode: 'HTML',
-        text:
-          `👤 <b>PHÂN CÔNG TIẾP NHẬN SỰ CỐ</b>\n` +
-          `Vui lòng nhập <b>Họ tên</b> hoặc <b>@username Telegram</b> của thành viên được phân công xử lý (VD: <code>Nguyễn Văn A</code> hoặc <code>@nguyenvana</code>).`
-      });
-      return;
-    }
-
-    // 0d. Cancel assignment picker and restore buttons
-    if (data.startsWith('assign_back:')) {
-      const incidentId = data.slice('assign_back:'.length).trim();
-      const inc = await getIncidentById(incidentId);
-      const mode: 'new' | 'accepted' =
-        (inc as any)?.status === 'in_progress' || inc?.acceptedBy ? 'accepted' : 'new';
-
-      await telegramApi('editMessageReplyMarkup', {
-        chat_id: chatId,
-        message_id: messageId,
-        reply_markup: { inline_keyboard: buildIncidentKeyboard(incidentId, mode) }
-      });
-
-      await telegramApi('answerCallbackQuery', { callback_query_id: callbackId });
-      return;
-    }
 
     // 1. Technician clicked [✅ Tiếp Nhận Xử Lý]
     if (data.startsWith('accept:')) {
@@ -1023,7 +654,9 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         text: acceptedHTML,
         parse_mode: 'HTML',
         reply_markup: {
-          inline_keyboard: buildIncidentKeyboard(incidentId, 'accepted')
+          inline_keyboard: [
+            [{ text: '🎉 Đã Khắc Phục Xong', callback_data: `resolve:${incidentId}` }]
+          ]
         }
       });
 
@@ -1268,12 +901,6 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
     for (const [k, s] of pendingNoteSessions.entries()) {
       if (now - s.createdAt > 15 * 60 * 1000) pendingNoteSessions.delete(k);
     }
-    for (const [k, s] of pendingAssignSessions.entries()) {
-      if (now - s.createdAt > 15 * 60 * 1000) pendingAssignSessions.delete(k);
-    }
-    for (const [k, s] of assignPickerCache.entries()) {
-      if (now - s.createdAt > 15 * 60 * 1000) assignPickerCache.delete(k);
-    }
 
     // Command: /start [payload]
     if (text.startsWith('/start')) {
@@ -1288,68 +915,6 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         chat_id: chatId,
         parse_mode: 'HTML',
         text: `🔑 <b>Chat ID của cuộc trò chuyện này:</b> <code>${escapeTelegramHTML(chatId)}</code>`
-      });
-      return;
-    }
-
-    // Command: /dangky or /ktv (register technician into [👤 Phân công tiếp nhận] quick list)
-    if (text.toLowerCase().startsWith('/dangky') || text.toLowerCase().startsWith('/ktv')) {
-      const customLabel = text.replace(/^\/(dangky|ktv)(@\S+)?/i, '').trim();
-      const fromName =
-        customLabel ||
-        [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(' ').trim() ||
-        (msg.from?.username ? `@${msg.from.username}` : `KTV #${userId}`);
-      const tgUsername = typeof msg.from?.username === 'string' ? msg.from.username.replace(/^@+/, '') : undefined;
-
-      const updatedList = sanitizeTechniciansList([
-        ...configuredTechnicians.filter(t => t.telegramUserId !== userId && t.name.toLowerCase() !== fromName.toLowerCase()),
-        {
-          id: `tg_${userId}`,
-          name: fromName,
-          username: tgUsername,
-          telegramUserId: userId
-        }
-      ]);
-      configuredTechnicians = updatedList;
-
-      const db = getFirestoreDb();
-      if (db) {
-        try {
-          await setDoc(
-            doc(db, 'settings', 'app_config'),
-            { telegramTechnicians: updatedList, updatedAt: new Date().toISOString() },
-            { merge: true }
-          );
-        } catch (dbErr) {
-          console.warn('[Telegram] Could not save registered technician:', dbErr);
-        }
-      }
-
-      await telegramApi('sendMessage', {
-        chat_id: chatId,
-        parse_mode: 'HTML',
-        text:
-          `✅ Đã đăng ký <b>${escapeTelegramHTML(fromName)}</b>${tgUsername ? ` (@${escapeTelegramHTML(tgUsername)})` : ''} vào danh sách <b>[👤 Phân công tiếp nhận]</b>!\n` +
-          `Từ giờ tổ trưởng có thể bấm chọn tên bạn ngay dưới mỗi tin báo sự cố.`
-      });
-      return;
-    }
-
-    // Pending custom assignee name / @username input
-    const pendingAssign = pendingAssignSessions.get(sessionKey);
-    if (pendingAssign && !text.startsWith('/')) {
-      pendingAssignSessions.delete(sessionKey);
-      const mentionMatch = text.match(/@([A-Za-z0-9_]{3,})/);
-      const extractedUsername = mentionMatch ? mentionMatch[1] : undefined;
-      const cleanedName = text.replace(/@[A-Za-z0-9_]{3,}/g, '').trim() || (extractedUsername ? `@${extractedUsername}` : text);
-
-      await applyIncidentAssignment({
-        incidentId: pendingAssign.incidentId,
-        assigneeName: cleanedName,
-        assigneeUsername: extractedUsername,
-        assignerName: pendingAssign.assignerName,
-        chatId: pendingAssign.chatId,
-        messageId: pendingAssign.messageId
       });
       return;
     }
@@ -1585,8 +1150,6 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
           'Biến môi trường TELEGRAM_BOT_TOKEN không đúng định dạng token của Telegram (phải có dạng 123456789:AA...). Hãy dán đúng token từ @BotFather vào ô Bot Token bên dưới.';
       }
 
-      const mergedTechnicians = await getCandidateTechnicians(resolveChatId());
-
       res.json({
         success: true,
         botUsername,
@@ -1598,21 +1161,15 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         chatId: resolveChatId(),
         mode: !botInfo ? 'idle' : webhookUrlActive ? 'webhook' : pollingActive ? 'polling' : 'idle',
         webhookInfo,
-        recentChats: Array.from(recentChats.values()),
-        technicians: configuredTechnicians,
-        discoveredTechnicians: mergedTechnicians
+        recentChats: Array.from(recentChats.values())
       });
     });
 
-    // 2. Save Telegram Configuration (Chat ID + optional Bot Token + Technicians list -> Firestore & memory)
+    // 2. Save Telegram Configuration (Chat ID + optional Bot Token -> Firestore & memory)
     app.post('/api/telegram/config', async (req: Request, res: Response) => {
       try {
         const incomingChatId = sanitizePlainText(req.body?.chatId, 64);
         const incomingToken = normalizeTelegramToken(req.body?.botToken);
-        const hasIncomingTechnicians = Array.isArray(req.body?.technicians);
-        const incomingTechnicians = hasIncomingTechnicians
-          ? sanitizeTechniciansList(req.body.technicians)
-          : undefined;
 
         if (incomingChatId && !isValidTelegramChatId(incomingChatId)) {
           return res.status(400).json({
@@ -1642,17 +1199,12 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
           cachedChatId = incomingChatId;
         }
 
-        if (incomingTechnicians) {
-          configuredTechnicians = incomingTechnicians;
-        }
-
         const db = getFirestoreDb();
         if (db) {
           try {
             const payload: Record<string, any> = { updatedAt: new Date().toISOString() };
             if (incomingChatId) payload.telegramChatId = incomingChatId;
             if (incomingToken) payload.telegramBotToken = incomingToken;
-            if (incomingTechnicians) payload.telegramTechnicians = incomingTechnicians;
             await setDoc(doc(db, 'settings', 'app_config'), payload, { merge: true });
           } catch (dbErr) {
             console.warn('[Telegram] Saved in runtime memory; Firestore sync warning:', dbErr);
@@ -1667,38 +1219,10 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
           chatId: resolveChatId(),
           tokenConfigured: Boolean(resolveToken().token),
           tokenValid: Boolean(resolveToken().token),
-          mode: webhookUrlActive ? 'webhook' : pollingActive ? 'polling' : 'idle',
-          technicians: configuredTechnicians
+          mode: webhookUrlActive ? 'webhook' : pollingActive ? 'polling' : 'idle'
         });
       } catch (err: any) {
         res.status(500).json({ error: err?.message || 'Không thể lưu cấu hình Telegram' });
-      }
-    });
-
-    // 2b. Assign Incident to a Technician (Web -> Firestore + Telegram in-place update + mention ping)
-    app.post('/api/telegram/assign', async (req: Request, res: Response) => {
-      try {
-        await loadConfigFromFirestore();
-        const incidentId = sanitizePlainText(req.body?.incidentId, 120);
-        const assigneeName = sanitizePlainText(req.body?.assigneeName, 100);
-        const assigneeUsername = sanitizePlainText(req.body?.assigneeUsername, 64).replace(/^@+/, '');
-        const assignerName = sanitizePlainText(req.body?.assignerName, 100) || 'Quản trị viên DUE';
-
-        if (!incidentId || !assigneeName) {
-          return res.status(400).json({ error: 'Thiếu mã sự cố hoặc tên kỹ thuật viên được phân công.' });
-        }
-
-        const result = await applyIncidentAssignment({
-          incidentId,
-          assigneeName,
-          assigneeUsername: assigneeUsername || undefined,
-          assignerName
-        });
-
-        res.json({ success: true, ...result });
-      } catch (err: any) {
-        console.error('[Telegram] /api/telegram/assign error:', err);
-        res.status(500).json({ error: err?.message || 'Không thể phân công sự cố' });
       }
     });
 

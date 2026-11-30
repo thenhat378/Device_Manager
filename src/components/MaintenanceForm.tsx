@@ -252,12 +252,6 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
   const [configTab, setConfigTab] = useState<'telegram' | 'n8n' | 'device'>('telegram');
   const [customCategory, setCustomCategory] = useState<string>('');
 
-  const [telegramTechnicians, setTelegramTechnicians] = useState<Array<{ id: string; name: string; username?: string }>>([]);
-  const [assigningIncidentId, setAssigningIncidentId] = useState<string | null>(null);
-  const [assignTechName, setAssignTechName] = useState('');
-  const [assignTechUsername, setAssignTechUsername] = useState('');
-  const [assignSubmitting, setAssignSubmitting] = useState(false);
-
   const fetchTelegramStatus = async () => {
     try {
       const res = await fetch('/api/telegram/status');
@@ -273,54 +267,9 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
           setTelegramChatId(data.chatId);
           localStorage.setItem('DUE_TELEGRAM_CHAT_ID', data.chatId);
         }
-        const candidates = Array.isArray(data.discoveredTechnicians) && data.discoveredTechnicians.length > 0
-          ? data.discoveredTechnicians
-          : Array.isArray(data.technicians)
-          ? data.technicians
-          : [];
-        setTelegramTechnicians(candidates);
       }
     } catch {
       // Ignore offline/startup transient errors
-    }
-  };
-
-  const handleConfirmAssignIncident = async () => {
-    if (!assigningIncidentId || !assignTechName.trim()) return;
-    setAssignSubmitting(true);
-    try {
-      const res = await fetch('/api/telegram/assign', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          incidentId: assigningIncidentId,
-          assigneeName: assignTechName.trim(),
-          assigneeUsername: assignTechUsername.trim().replace(/^@+/, '') || undefined,
-          assignerName: currentUser?.name || 'Quản trị viên DUE',
-        }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        setIncidentFeedback({
-          type: 'success',
-          text: `Đã phân công sự cố cho ${data.technicianName || assignTechName.trim()} và gửi thông báo tag trên Telegram @${TELEGRAM_BOT_USERNAME}.`,
-        });
-        setAssigningIncidentId(null);
-        setAssignTechName('');
-        setAssignTechUsername('');
-      } else {
-        setIncidentFeedback({
-          type: 'error',
-          text: data.error || 'Không thể phân công sự cố.',
-        });
-      }
-    } catch (err: any) {
-      setIncidentFeedback({
-        type: 'error',
-        text: `Lỗi kết nối khi phân công: ${err.message}`,
-      });
-    } finally {
-      setAssignSubmitting(false);
     }
   };
 
@@ -3003,43 +2952,29 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
 
                             {/* Action buttons for Technicians & Admins */}
                             {inc.status !== 'resolved' && currentUser?.role !== 'staff' && (
-                              <div className="space-y-1.5 mt-2 pt-1">
-                                <div className="grid grid-cols-2 gap-2">
-                                  {inc.status === 'open' && (
-                                    <button
-                                      type="button"
-                                      onClick={() => onAcceptIncident(inc.id)}
-                                      className="rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white py-1.5 text-[10px] font-bold transition flex items-center justify-center gap-1 shadow-sm active:scale-95"
-                                    >
-                                      ✅ Tiếp Nhận Xử Lý
-                                    </button>
-                                  )}
+                              <div className="grid grid-cols-2 gap-2 mt-2 pt-1">
+                                {inc.status === 'open' && (
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      setResolvingIncidentId(inc.id);
-                                      setResolutionNoteText('');
-                                    }}
-                                    className={`rounded-lg py-1.5 text-[10px] font-bold transition flex items-center justify-center gap-1 shadow-sm active:scale-95 ${
-                                      inc.status === 'open' 
-                                        ? 'col-span-1 bg-emerald-600 hover:bg-emerald-700 text-white' 
-                                        : 'col-span-2 bg-emerald-600 hover:bg-emerald-700 text-white'
-                                    }`}
+                                    onClick={() => onAcceptIncident(inc.id)}
+                                    className="rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white py-1.5 text-[10px] font-bold transition flex items-center justify-center gap-1 shadow-sm active:scale-95"
                                   >
-                                    🎉 Đã Khắc Phục Xong
+                                    ✅ Tiếp Nhận Xử Lý
                                   </button>
-                                </div>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setAssigningIncidentId(inc.id);
-                                    setAssignTechName('');
-                                    setAssignTechUsername('');
-                                    void fetchTelegramStatus();
+                                    setResolvingIncidentId(inc.id);
+                                    setResolutionNoteText('');
                                   }}
-                                  className="w-full rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 py-1.5 text-[10px] font-bold transition flex items-center justify-center gap-1 active:scale-95"
+                                  className={`rounded-lg py-1.5 text-[10px] font-bold transition flex items-center justify-center gap-1 shadow-sm active:scale-95 ${
+                                    inc.status === 'open' 
+                                      ? 'col-span-1 bg-emerald-600 hover:bg-emerald-700 text-white' 
+                                      : 'col-span-2 bg-emerald-600 hover:bg-emerald-700 text-white'
+                                  }`}
                                 >
-                                  👤 {inc.status === 'open' ? 'Phân công tiếp nhận' : 'Phân công lại KTV'}
+                                  🎉 Đã Khắc Phục Xong
                                 </button>
                               </div>
                             )}
@@ -3209,114 +3144,6 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                   className="flex-grow flex-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-md shadow-emerald-200"
                 >
                   <span>Gửi Báo cáo</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
-
-      {/* Technician Assignment Modal (Syncs Firestore + Telegram @CSVC_DUE_bot mention) */}
-      {assigningIncidentId !== null && (() => {
-        const assignInc = incidents.find(i => i.id === assigningIncidentId);
-        if (!assignInc) return null;
-        return (
-          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-[100] animate-fade-in p-4">
-            <div className="bg-white rounded-2xl shadow-2xl border border-slate-100 max-w-md w-full p-6 space-y-4 animate-scale-up">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                  <span>👤 Phân công tiếp nhận sự cố</span>
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setAssigningIncidentId(null)}
-                  className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="bg-slate-50 rounded-xl p-3 text-xs space-y-1">
-                <p className="font-bold text-slate-800">{assignInc.deviceName}</p>
-                <p className="text-slate-500">
-                  📍 {formatRoomLocation(assignInc.room, assignInc.lectureHall, assignInc.faculty)}
-                </p>
-                <p className="text-slate-600 italic">"{assignInc.description}"</p>
-              </div>
-
-              {telegramTechnicians.length > 0 && (
-                <div className="space-y-1.5">
-                  <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                    Chọn nhanh kỹ thuật viên:
-                  </label>
-                  <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
-                    {telegramTechnicians.map(tech => {
-                      const isSelected = assignTechName === tech.name;
-                      return (
-                        <button
-                          key={tech.id}
-                          type="button"
-                          onClick={() => {
-                            setAssignTechName(tech.name);
-                            setAssignTechUsername(tech.username || '');
-                          }}
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition ${
-                            isSelected
-                              ? 'bg-sky-600 text-white border-sky-600 shadow-sm'
-                              : 'bg-slate-50 hover:bg-sky-50 text-slate-800 border-slate-200'
-                          }`}
-                        >
-                          👨‍🔧 {tech.name}
-                          {tech.username ? ` (@${tech.username})` : ''}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              <div className="space-y-2.5">
-                <div className="space-y-1">
-                  <label className="block text-[11px] font-bold text-slate-700">
-                    Họ tên Kỹ thuật viên được giao *:
-                  </label>
-                  <input
-                    type="text"
-                    value={assignTechName}
-                    onChange={(e) => setAssignTechName(e.target.value)}
-                    placeholder="VD: Nguyễn Văn A"
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-sky-500 font-semibold"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="block text-[11px] font-bold text-slate-700">
-                    @username Telegram (tuỳ chọn — để bot tag thông báo):
-                  </label>
-                  <input
-                    type="text"
-                    value={assignTechUsername}
-                    onChange={(e) => setAssignTechUsername(e.target.value)}
-                    placeholder="VD: @nguyenvana"
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-800 font-mono focus:outline-none focus:border-sky-500"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setAssigningIncidentId(null)}
-                  className="flex-1 rounded-xl border border-slate-200 hover:bg-slate-50 py-2.5 text-xs font-bold text-slate-700 transition"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="button"
-                  disabled={assignSubmitting || !assignTechName.trim()}
-                  onClick={handleConfirmAssignIncident}
-                  className="flex-1 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:bg-slate-300 text-white py-2.5 text-xs font-bold transition shadow-md"
-                >
-                  {assignSubmitting ? 'Đang phân công...' : '👤 Xác nhận phân công'}
                 </button>
               </div>
             </div>

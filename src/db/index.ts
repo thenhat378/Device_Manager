@@ -8,8 +8,54 @@ declare global {
   var _postgresPool: InstanceType<typeof Pool> | undefined;
 }
 
-// Function to create or retrieve the connection pool.
+const createChainableQueryMock = (resolvedValue: any = []) => {
+  const builder: any = {
+    from: () => builder,
+    where: () => builder,
+    limit: () => builder,
+    orderBy: () => builder,
+    values: async () => resolvedValue,
+    set: () => builder,
+    returning: async () => resolvedValue,
+    then: (resolve: (value: any) => any, reject?: (reason: any) => any) =>
+      Promise.resolve(resolvedValue).then(resolve, reject),
+  };
+  return builder;
+};
+
+const createMockDrizzleDb = () => {
+  const noOp = {
+    findMany: async () => [],
+    findFirst: async () => null,
+    findUnique: async () => null,
+    create: async (d: any) => d?.data ?? {},
+    update: async (d: any) => d?.data ?? {},
+    delete: async () => ({}),
+  };
+
+  return new Proxy(
+    {
+      select: () => createChainableQueryMock([]),
+      insert: () => createChainableQueryMock([]),
+      update: () => createChainableQueryMock([]),
+      delete: () => createChainableQueryMock([]),
+      query: new Proxy({}, { get: () => noOp }),
+    },
+    {
+      get(target, prop) {
+        if (prop in target) {
+          return (target as any)[prop];
+        }
+        return () => createChainableQueryMock([]);
+      },
+    }
+  ) as unknown as ReturnType<typeof drizzle<typeof schema>>;
+};
+
 export const createPool = () => {
+  if (!process.env.SQL_HOST || !process.env.SQL_DB_NAME) {
+    return null;
+  }
   if (!global._postgresPool) {
     global._postgresPool = new Pool({
       host: process.env.SQL_HOST,
@@ -28,8 +74,18 @@ export const createPool = () => {
   return global._postgresPool;
 };
 
-// Create or retrieve the pool instance.
-const pool = createPool();
+let db: ReturnType<typeof drizzle<typeof schema>>;
+try {
+  const pool = createPool();
+  if (pool) {
+    db = drizzle(pool, { schema });
+  } else {
+    console.warn('[AI Studio] PostgreSQL env vars not set — using in-memory Drizzle mock');
+    db = createMockDrizzleDb();
+  }
+} catch {
+  console.warn('[AI Studio] Database not connected — using mock');
+  db = createMockDrizzleDb();
+}
 
-// Initialize Drizzle with the pool and schema.
-export const db = drizzle(pool, { schema });
+export { db };
