@@ -37,6 +37,7 @@ interface DeviceManagementProps {
   onOpenScanner: (callback: (sn: string) => void) => void;
   onOpenQRGenerator: (device: Device) => void;
   onOpenBatchQRPrint?: () => void;
+  onOpenRoomQRPrint?: () => void;
   onReportIncidentForDevice?: (device: Device) => void;
   onTransferDevice?: (device: Device) => void;
   onImportDevices?: (devices: Device[]) => void;
@@ -52,6 +53,7 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
   onOpenScanner,
   onOpenQRGenerator,
   onOpenBatchQRPrint,
+  onOpenRoomQRPrint,
   onReportIncidentForDevice,
   onTransferDevice,
   onImportDevices
@@ -546,6 +548,17 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
               </button>
             </div>
           </div>
+
+          {onOpenRoomQRPrint && (
+            <button
+              onClick={onOpenRoomQRPrint}
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 px-3.5 py-2 text-xs font-bold text-sky-900 transition shadow-xs active:scale-95"
+              title="Tạo & in mã QR theo Tên phòng + Giảng đường để báo hỏng nhanh qua Telegram @CSVC_DUE_bot"
+            >
+              <QrCode className="h-4 w-4 text-sky-600" />
+              <span>QR Phòng Học (Telegram)</span>
+            </button>
+          )}
 
           {onOpenBatchQRPrint && (
             <button

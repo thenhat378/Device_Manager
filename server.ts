@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
@@ -6,6 +7,7 @@ import { GoogleGenAI } from '@google/genai';
 import { initializeApp } from 'firebase/app';
 import { getFirestore, doc, updateDoc, collection, getDocs, query, where } from 'firebase/firestore';
 import fs from 'fs';
+import { createTelegramBotService } from './src/server/telegramBotService.ts';
 import { 
   Device, 
   InspectionRecord, 
@@ -487,7 +489,7 @@ do_khan_cap: "Chưa xác định"`;
   app.post('/api/discord/send', async (req, res) => {
     try {
       const { webhookUrl, faultData, eventType, resolutionNotes } = req.body;
-      const targetUrl = webhookUrl || process.env.DISCORD_WEBHOOK_URL || 'https://discordapp.com/api/webhooks/1536963623295909888/GeJsvcz_wBp13avyIy_BKEq2M_brDAkDKtvbEOvRJzYxMyVVKNRvzpC55in9EYhgr7U-';
+      const targetUrl = webhookUrl || process.env.DISCORD_WEBHOOK_URL;
 
       if (!targetUrl) {
         return res.status(400).json({ error: 'Chưa cấu hình Discord Webhook URL' });
@@ -691,112 +693,10 @@ do_khan_cap: "Chưa xác định"`;
     }
   });
 
-  // Direct Telegram Integration Endpoints
-  app.post('/api/telegram/send', async (req, res) => {
-    try {
-      const { token, chatId, message, incident } = req.body;
-      const targetToken = token || process.env.TELEGRAM_BOT_TOKEN || '8611136413:AAHYvr_pXyA6sjC-2SlVI0WPUcqq5K8S5iI';
-      const targetChatId = chatId || process.env.TELEGRAM_CHAT_ID;
-
-      if (!targetToken) {
-        return res.status(400).json({ error: 'Chưa cấu hình Telegram Bot Token' });
-      }
-      if (!targetChatId) {
-        return res.status(400).json({ error: 'Chưa cung cấp Chat ID người nhận' });
-      }
-
-      function escapeHTML(str: string) {
-        return (str || '')
-          .replace(/&/g, '&amp;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;');
-      }
-
-      let text = message;
-      if (incident) {
-        const formatRoom = (rm: string) => {
-          if (!rm) return 'Không rõ phòng';
-          if (rm.toLowerCase().startsWith('phòng')) return rm;
-          return `Phòng ${rm}`;
-        };
-        
-        text = `🚨<b>BÁO CÁO SỰ CỐ THIẾT BỊ MỚI</b> 🚨\n` +
-               `Thông tin chi tiết\n` +
-               `🏢 Vị trí / Phòng\n` +
-               `<b>${escapeHTML(formatRoom(incident.room))}</b>\n` +
-               `📟 Thiết bị cần báo lỗi:\n` +
-               `<b>${escapeHTML(incident.deviceName)}</b> (SN: <code>${escapeHTML(incident.deviceSn)}</code>)\n` +
-               `👤 Người báo cáo\n` +
-               `<b>${escapeHTML(incident.reporterName || 'Cán Bộ Kỹ Thuật')}</b>\n` +
-               `📝 Mô tả từ người dùng\n` +
-               `<i>${escapeHTML(incident.description)}</i>`;
-      }
-
-      const telegramUrl = `https://api.telegram.org/bot${targetToken}/sendMessage`;
-      const response = await fetch(telegramUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: targetChatId,
-          text: text || 'Tín hiệu kết nối từ DUE Equipment Management hoạt động tốt!',
-          parse_mode: 'HTML'
-        })
-      });
-
-      const resData: any = await response.json();
-      if (!resData.ok) {
-        let desc = resData.description || 'Lỗi từ Telegram API';
-        if (desc.includes('chat not found')) {
-          desc = `Lỗi "chat not found": Bot chưa tìm thấy cuộc trò chuyện với Chat ID "${targetChatId}". Hãy mở Telegram, tìm bot @hotrogiangday_bot và ấn nút START (hoặc gửi tin nhắn bất kỳ cho bot / thêm bot vào nhóm) trước khi nhận thông báo.`;
-        }
-        return res.status(400).json({ error: desc });
-      }
-
-      res.json({ success: true, result: resData.result });
-    } catch (err: any) {
-      console.error('Error sending Telegram message:', err);
-      res.status(500).json({ error: err.message || 'Lỗi kết nối tới Telegram API' });
-    }
-  });
-
-  app.post('/api/telegram/get-updates', async (req, res) => {
-    try {
-      const { token } = req.body;
-      const targetToken = token || process.env.TELEGRAM_BOT_TOKEN || '8611136413:AAHYvr_pXyA6sjC-2SlVI0WPUcqq5K8S5iI';
-
-      if (!targetToken) {
-        return res.status(400).json({ error: 'Chưa cung cấp Telegram Bot Token' });
-      }
-
-      const response = await fetch(`https://api.telegram.org/bot${targetToken}/getUpdates?timeout=3`);
-      const data: any = await response.json();
-
-      if (!data.ok) {
-        return res.status(400).json({ error: data.description || 'Lỗi từ Telegram API' });
-      }
-
-      const chatsMap = new Map();
-      const updates = data.result || [];
-      updates.forEach((u: any) => {
-        const msg = u.message || u.channel_post || u.edited_message || u.callback_query?.message;
-        if (msg && msg.chat) {
-          const chat = msg.chat;
-          const name = chat.title || [chat.first_name, chat.last_name].filter(Boolean).join(' ') || chat.username || `ID: ${chat.id}`;
-          chatsMap.set(chat.id, {
-            id: String(chat.id),
-            name: name,
-            type: chat.type || 'private',
-            username: chat.username ? `@${chat.username}` : ''
-          });
-        }
-      });
-
-      res.json({ success: true, chats: Array.from(chatsMap.values()) });
-    } catch (err: any) {
-      console.error('Error getting Telegram updates:', err);
-      res.status(500).json({ error: err.message || 'Lỗi kết nối tới Telegram API' });
-    }
-  });
+  // Direct 2-Way Telegram Bot (@CSVC_DUE_bot) & Classroom QR Reporting Routes
+  const telegramBot = createTelegramBotService(() => dbFirestore);
+  telegramBot.registerRoutes(app);
+  telegramBot.start();
 
   app.put('/api/incidents/:id', async (req, res) => {
     try {

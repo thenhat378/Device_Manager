@@ -81,6 +81,7 @@ export interface IncidentReport {
   deviceName: string;
   reporterName: string;
   faculty: string;
+  lectureHall?: string;
   room: string;
   severity: IncidentSeverity;
   status: IncidentStatus;
@@ -94,6 +95,8 @@ export interface IncidentReport {
   responderName?: string;
   telegramBot?: string;
   telegramSent?: boolean;
+  telegramMessageId?: number;
+  telegramChatId?: string;
 }
 
 

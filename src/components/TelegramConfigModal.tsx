@@ -1,129 +1,173 @@
 import React, { useState, useEffect } from 'react';
-import { Send, Bot, CheckCircle2, AlertCircle, RefreshCw, X, ExternalLink, MessageSquare, Check, Radio, Globe, Zap, Code, Copy, Play } from 'lucide-react';
-import { doc, setDoc } from 'firebase/firestore';
-import { db } from '../lib/firebase.ts';
-
-const DEFAULT_BOT_TOKEN = '8611136413:AAHYvr_pXyA6sjC-2SlVI0WPUcqq5K8S5iI';
-const BOT_USERNAME = 'hotrogiangday_bot';
+import {
+  Send,
+  Bot,
+  CheckCircle2,
+  AlertCircle,
+  RefreshCw,
+  X,
+  ExternalLink,
+  MessageSquare,
+  Check,
+  Radio,
+  Globe,
+  Zap,
+  Eye,
+  ShieldCheck
+} from 'lucide-react';
+import { TELEGRAM_BOT_USERNAME, TELEGRAM_BOT_LINK } from '../lib/telegramRoomQr';
 
 interface TelegramConfigModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentChatId: string;
-  currentBotToken: string;
-  onSaved: (chatId: string, botToken: string) => void;
+  onSaved: (chatId: string) => void;
+}
+
+interface TelegramServerStatus {
+  botUsername: string;
+  tokenConfigured: boolean;
+  tokenSource: 'env' | 'config' | 'none';
+  chatId: string;
+  mode: 'webhook' | 'polling' | 'idle';
+  webhookInfo?: { url?: string } | null;
+  recentChats?: Array<{ id: string; name: string; type: string; username?: string }>;
 }
 
 export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
   isOpen,
   onClose,
   currentChatId,
-  currentBotToken,
   onSaved
 }) => {
-  const [activeTab, setActiveTab] = useState<'config' | 'code_sample'>('config');
-  const [botToken, setBotToken] = useState(currentBotToken || DEFAULT_BOT_TOKEN);
+  const [activeTab, setActiveTab] = useState<'config' | 'templates'>('config');
   const [chatId, setChatId] = useState(currentChatId || '');
+  const [newBotToken, setNewBotToken] = useState('');
+  const [serverStatus, setServerStatus] = useState<TelegramServerStatus | null>(null);
+  const [loadingStatus, setLoadingStatus] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [settingWebhook, setSettingWebhook] = useState(false);
   const [resettingWebhook, setResettingWebhook] = useState(false);
-  const [webhookInfo, setWebhookInfo] = useState<any>(null);
-  const [detectedChats, setDetectedChats] = useState<Array<{ id: string; name: string; type: string; username?: string }>>([]);
-  const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
-  
-  // Custom Telegram message content & code snippet sample
-  const [noiDungBaoHong, setNoiDungBaoHong] = useState<string>(
-    '⚠️ BÁO HỎNG THIẾT BỊ\n- Vị trí: Phòng họp số 3\n- Tình trạng: Máy chiếu không lên nguồn.'
-  );
-  const [copiedCode, setCopiedCode] = useState(false);
+  const [detectedChats, setDetectedChats] = useState<
+    Array<{ id: string; name: string; type: string; username?: string }>
+  >([]);
+  const [statusMessage, setStatusMessage] = useState<{
+    type: 'success' | 'error' | 'info';
+    text: string;
+  } | null>(null);
+
+  const botUsername = serverStatus?.botUsername || TELEGRAM_BOT_USERNAME;
+
+  const fetchServerStatus = async () => {
+    setLoadingStatus(true);
+    try {
+      const res = await fetch('/api/telegram/status');
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setServerStatus(data);
+        if (data.chatId && !chatId) {
+          setChatId(data.chatId);
+        }
+        if (Array.isArray(data.recentChats) && data.recentChats.length > 0) {
+          setDetectedChats(data.recentChats);
+        }
+      }
+    } catch {
+      // Ignore transient load error
+    } finally {
+      setLoadingStatus(false);
+    }
+  };
 
   useEffect(() => {
     if (isOpen) {
       setChatId(currentChatId || localStorage.getItem('DUE_TELEGRAM_CHAT_ID') || '');
-      const savedToken = localStorage.getItem('DUE_TELEGRAM_BOT_TOKEN');
-      const effectiveToken = (currentBotToken && !currentBotToken.includes('8715568190')) 
-        ? currentBotToken 
-        : (savedToken && !savedToken.includes('8715568190')) 
-          ? savedToken 
-          : DEFAULT_BOT_TOKEN;
-      setBotToken(effectiveToken);
-      localStorage.setItem('DUE_TELEGRAM_BOT_TOKEN', effectiveToken);
+      setNewBotToken('');
       setStatusMessage(null);
-      fetchWebhookInfo();
+      void fetchServerStatus();
     }
-  }, [isOpen, currentChatId, currentBotToken]);
-
-  const fetchWebhookInfo = async () => {
-    try {
-      const res = await fetch('/api/telegram/webhook-info');
-      const data = await res.json();
-      if (res.ok && data.info) {
-        setWebhookInfo(data.info);
-      }
-    } catch (e) {}
-  };
+  }, [isOpen, currentChatId]);
 
   if (!isOpen) return null;
 
-  // Custom Direct Send Notification Function as requested
-  const guiThongBaoTelegram = (tinNhan: string) => {
-    const targetToken = botToken.trim() || DEFAULT_BOT_TOKEN;
-    const targetChatId = chatId.trim();
+  const handleSaveConfig = async (overrideChatId?: string) => {
+    const targetChatId = (overrideChatId ?? chatId).trim();
+    const targetToken = newBotToken.trim();
 
-    if (!targetChatId) {
-      setStatusMessage({
-        type: 'error',
-        text: 'Vui lòng điền hoặc quét Chat ID trước khi gửi báo hỏng!'
-      });
+    if (!targetChatId && !targetToken) {
+      setStatusMessage({ type: 'error', text: 'Vui lòng nhập Chat ID hoặc Bot Token để lưu.' });
       return;
     }
 
-    setTesting(true);
+    setSaving(true);
     setStatusMessage(null);
+    try {
+      const res = await fetch('/api/telegram/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chatId: targetChatId || undefined,
+          botToken: targetToken || undefined
+        })
+      });
+      const data = await res.json();
 
-    const url = `https://api.telegram.org/bot${targetToken}/sendMessage`;
-    
-    // Đóng gói dữ liệu để gửi đi
-    const duLieu = {
-      chat_id: targetChatId,
-      text: tinNhan
-    };
+      if (!res.ok) {
+        setStatusMessage({ type: 'error', text: data.error || 'Không thể lưu cấu hình Telegram.' });
+        return;
+      }
 
-    // Gửi yêu cầu đến máy chủ Telegram
-    fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(duLieu)
-    })
-    .then(response => response.json())
-    .then(data => {
-      if (data.ok) {
-        console.log('Đã gửi báo hỏng thành công đến Telegram!');
+      if (targetChatId) {
+        localStorage.setItem('DUE_TELEGRAM_CHAT_ID', targetChatId);
+        setChatId(targetChatId);
+        onSaved(targetChatId);
+      }
+
+      setNewBotToken('');
+      await fetchServerStatus();
+      setStatusMessage({
+        type: 'success',
+        text: `Đã lưu & đồng bộ cấu hình bot @${data.botUsername || botUsername} thành công! Chế độ tương tác 2 chiều đã sẵn sàng.`
+      });
+    } catch (err: any) {
+      setStatusMessage({ type: 'error', text: `Lỗi kết nối máy chủ: ${err.message}` });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleScanChats = async () => {
+    setScanning(true);
+    setStatusMessage(null);
+    try {
+      const res = await fetch('/api/telegram/get-updates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({})
+      });
+      const data = await res.json();
+
+      if (res.ok && data.chats && data.chats.length > 0) {
+        setDetectedChats(data.chats);
         setStatusMessage({
           type: 'success',
-          text: `🎉 Đã gửi báo hỏng thành công đến Telegram (@${BOT_USERNAME})!`
+          text: `Đã phát hiện ${data.chats.length} cuộc trò chuyện/nhóm gần đây với @${botUsername}. Hãy bấm "Chọn & Lưu" bên dưới.`
         });
+      } else if (!res.ok) {
+        setStatusMessage({ type: 'error', text: data.error || 'Không thể quét Chat ID.' });
       } else {
-        console.error('Không thể gửi tin nhắn. Lỗi:', data.description);
         setStatusMessage({
-          type: 'error',
-          text: `Không thể gửi tin nhắn. Lỗi: ${data.description || 'Lỗi API'}`
+          type: 'info',
+          text: `Chưa thấy tin nhắn mới. Hãy mở Telegram tìm @${botUsername}, nhấn START (hoặc thêm bot vào nhóm kỹ thuật và gửi 1 tin nhắn), sau đó bấm Quét Lại!`
         });
       }
-    })
-    .catch(error => {
-      console.error('Lỗi kết nối mạng:', error);
-      setStatusMessage({
-        type: 'error',
-        text: `Lỗi kết nối mạng: ${error.message}`
-      });
-    })
-    .finally(() => {
-      setTesting(false);
-    });
+    } catch (err: any) {
+      setStatusMessage({ type: 'error', text: `Lỗi kết nối máy chủ: ${err.message}` });
+    } finally {
+      setScanning(false);
+    }
   };
 
   const handleSetWebhook = async () => {
@@ -133,131 +177,68 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
       const res = await fetch('/api/telegram/set-webhook', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: botToken.trim() })
+        body: JSON.stringify({})
       });
       const data = await res.json();
       if (res.ok) {
         setStatusMessage({
           type: 'success',
-          text: `🎉 Đã kích hoạt Webhook thành công (${data.webhookUrl})! Bot @${BOT_USERNAME} hiện đã sẵn sàng nhận tin nhắn và nút bấm tương tác 2 chiều.`
+          text: `Đã kích hoạt Webhook 2 chiều (${data.webhookUrl}) cho bot @${botUsername}!`
         });
-        fetchWebhookInfo();
+        await fetchServerStatus();
       } else {
-        setStatusMessage({
-          type: 'error',
-          text: `Lỗi kích hoạt Webhook: ${data.error || 'Không thể thiết lập'}`
-        });
+        setStatusMessage({ type: 'error', text: data.error || 'Không thể thiết lập Webhook.' });
       }
     } catch (err: any) {
-      setStatusMessage({
-        type: 'error',
-        text: `Lỗi kết nối máy chủ: ${err.message}`
-      });
+      setStatusMessage({ type: 'error', text: `Lỗi kết nối máy chủ: ${err.message}` });
     } finally {
       setSettingWebhook(false);
     }
   };
 
-  const handleScanChats = async () => {
-    if (!botToken.trim()) {
-      setStatusMessage({ type: 'error', text: 'Vui lòng điền Bot Token trước khi quét.' });
-      return;
-    }
-
-    setScanning(true);
+  const handleResetWebhook = async () => {
+    setResettingWebhook(true);
     setStatusMessage(null);
-    setDetectedChats([]);
-
     try {
-      const res = await fetch('/api/telegram/get-updates', {
+      const res = await fetch('/api/telegram/reset-webhook', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: botToken.trim() })
+        body: JSON.stringify({})
       });
-
       const data = await res.json();
-
-      if (res.ok && data.chats && data.chats.length > 0) {
-        setDetectedChats(data.chats);
+      if (res.ok) {
         setStatusMessage({
           type: 'success',
-          text: `Đã tìm thấy ${data.chats.length} cuộc trò chuyện/nhóm gần đây! Hãy bấm vào một mục bên dưới để áp dụng.`
+          text: 'Đã chuyển về chế độ Polling 2 chiều tự động. Nút bấm [Tiếp Nhận] / [Khắc Phục Xong] và quét QR phòng học hoạt động ngay lập tức!'
         });
+        await fetchServerStatus();
       } else {
-        setStatusMessage({
-          type: 'info',
-          text: `Chưa thấy tin nhắn mới từ bạn. Hãy mở Telegram, tìm bot @${BOT_USERNAME} rồi bấm START (hoặc gửi tin nhắn bất kỳ), sau đó bấm "Quét Lại"!`
-        });
+        setStatusMessage({ type: 'error', text: data.error || 'Không thể reset Webhook.' });
       }
     } catch (err: any) {
-      setStatusMessage({
-        type: 'error',
-        text: `Lỗi kết nối máy chủ Telegram: ${err.message}`
-      });
+      setStatusMessage({ type: 'error', text: err.message });
     } finally {
-      setScanning(false);
-    }
-  };
-
-  const handleSelectChat = async (selectedId: string) => {
-    setChatId(selectedId);
-    await handleSave(selectedId);
-  };
-
-  const handleSave = async (idToSave?: string) => {
-    const targetChatId = (idToSave || chatId).trim();
-    const targetToken = botToken.trim();
-
-    if (!targetChatId) {
-      setStatusMessage({ type: 'error', text: 'Vui lòng nhập hoặc chọn Chat ID.' });
-      return;
-    }
-
-    try {
-      // 1. Save to Firestore for all users
-      await setDoc(doc(db, 'settings', 'app_config'), {
-        telegramBotToken: targetToken,
-        telegramChatId: targetChatId,
-        updatedAt: new Date().toISOString()
-      }, { merge: true });
-
-      // 2. Save to local storage
-      localStorage.setItem('DUE_TELEGRAM_BOT_TOKEN', targetToken);
-      localStorage.setItem('DUE_TELEGRAM_CHAT_ID', targetChatId);
-
-      onSaved(targetChatId, targetToken);
-
-      setStatusMessage({
-        type: 'success',
-        text: `✅ Đã lưu Chat ID [${targetChatId}] thành công! Tất cả báo cáo sự cố từ giảng đường sẽ được phát tức thì tới Telegram bot @${BOT_USERNAME}.`
-      });
-    } catch (err: any) {
-      setStatusMessage({
-        type: 'error',
-        text: `Không thể lưu vào Firestore: ${err.message}`
-      });
+      setResettingWebhook(false);
     }
   };
 
   const handleSendTest = async () => {
     const targetChatId = chatId.trim();
     if (!targetChatId) {
-      setStatusMessage({ type: 'error', text: 'Chưa có Chat ID để gửi thử nghiệm!' });
+      setStatusMessage({ type: 'error', text: 'Vui lòng chọn hoặc nhập Chat ID trước khi gửi thử!' });
       return;
     }
 
     setTesting(true);
     setStatusMessage(null);
-
     try {
       const res = await fetch('/api/telegram/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          token: botToken.trim(),
           chatId: targetChatId,
           incident: {
-            id: `TEST-${Date.now().toString().slice(-4)}`,
+            id: `TEST-${Date.now().toString().slice(-5)}`,
             room: 'Phòng D105',
             faculty: 'Phòng Tổ chức - Hành chính',
             deviceName: 'Máy chiếu Viewsonic PA503W',
@@ -269,98 +250,24 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
           eventType: 'new'
         })
       });
-
       const data = await res.json();
       if (res.ok) {
         setStatusMessage({
           type: 'success',
-          text: `🎉 Gửi thử thành công! Mở Telegram để kiểm tra tin nhắn và các nút bấm tương tác vừa nhận được từ bot @${BOT_USERNAME}.`
+          text: `Đã gửi tin nhắn báo hỏng mẫu kèm 2 nút [✅ Tiếp Nhận Xử Lý] và [🎉 Đã Khắc Phục Xong] tới @${botUsername}. Hãy bấm thử nút trên Telegram để kiểm tra!`
         });
       } else {
-        setStatusMessage({
-          type: 'error',
-          text: `Lỗi Telegram: ${data.error || 'Không gửi được tin nhắn'}`
-        });
+        setStatusMessage({ type: 'error', text: data.error || 'Không gửi được tin nhắn thử.' });
       }
     } catch (err: any) {
-      setStatusMessage({
-        type: 'error',
-        text: `Lỗi kết nối: ${err.message}`
-      });
+      setStatusMessage({ type: 'error', text: `Lỗi kết nối: ${err.message}` });
     } finally {
       setTesting(false);
     }
   };
 
-  const handleResetWebhook = async () => {
-    setResettingWebhook(true);
-    setStatusMessage(null);
-    try {
-      const res = await fetch('/api/telegram/reset-webhook', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: botToken.trim() })
-      });
-      const data = await res.json();
-      if (res.ok) {
-        setStatusMessage({
-          type: 'success',
-          text: 'Đã giải phóng kết nối Telegram Bot. Bây giờ bạn có thể quét Chat ID hoặc cài đặt lại Webhook!'
-        });
-        fetchWebhookInfo();
-      } else {
-        setStatusMessage({ type: 'error', text: data.error || 'Lỗi khi reset bot' });
-      }
-    } catch (err: any) {
-      setStatusMessage({ type: 'error', text: err.message });
-    } finally {
-      setResettingWebhook(false);
-    }
-  };
-
-  const codeSnippet = `// 1. Cấu hình thông tin bot
-const botToken = '${botToken.trim() || 'ĐIỀN_TOKEN_CỦA_BẠN_VÀO_ĐÂY'}'; 
-const chatId = '${chatId.trim() || 'ĐIỀN_CHAT_ID_VÀO_ĐÂY'}'; 
-
-// 2. Nội dung thông báo hỏng hóc
-const noiDungBaoHong = \`${noiDungBaoHong}\`;
-
-// 3. Hàm gửi tin nhắn
-function guiThongBaoTelegram(tinNhan) {
-    const url = \`https://api.telegram.org/bot\${botToken}/sendMessage\`;
-    
-    // Đóng gói dữ liệu để gửi đi
-    const duLieu = {
-        chat_id: chatId,
-        text: tinNhan
-    };
-
-    // Gửi yêu cầu đến máy chủ Telegram
-    fetch(url, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(duLieu)
-    })
-    .then(response => response.json())
-    .then(data => {
-        if (data.ok) {
-            console.log('Đã gửi báo hỏng thành công đến Telegram!');
-        } else {
-            console.error('Không thể gửi tin nhắn. Lỗi:', data.description);
-        }
-    })
-    .catch(error => {
-        console.error('Lỗi kết nối mạng:', error);
-    });
-}
-
-// 4. Chạy lệnh gửi báo hỏng
-guiThongBaoTelegram(noiDungBaoHong);`;
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-fade-in">
       <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
         <div className="bg-gradient-to-r from-sky-600 via-sky-700 to-indigo-700 px-6 py-4 text-white flex items-center justify-between">
@@ -370,15 +277,18 @@ guiThongBaoTelegram(noiDungBaoHong);`;
             </div>
             <div>
               <h3 className="font-bold text-base flex items-center gap-2">
-                Cấu Hình Telegram Bot (@{BOT_USERNAME})
+                Cấu Hình Bot Telegram (@{botUsername})
                 <span className="text-[10px] uppercase font-semibold tracking-wider bg-sky-400/30 text-sky-100 px-2 py-0.5 rounded-full border border-sky-300/30">
-                  Webhook 2 Chiều
+                  Tương Tác 2 Chiều
                 </span>
               </h3>
-              <p className="text-xs text-sky-100">Hỗ trợ giảng dạy, xử lý sự cố & tiếp nhận trực tiếp qua Telegram</p>
+              <p className="text-xs text-sky-100">
+                Nhận báo hỏng từ QR phòng học &amp; bấm Tiếp nhận / Hoàn tất trực tiếp trên Telegram
+              </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/10 transition"
           >
@@ -398,20 +308,20 @@ guiThongBaoTelegram(noiDungBaoHong);`;
             }`}
           >
             <Zap className="w-3.5 h-3.5" />
-            Cấu Hình & Quét Chat ID
+            Kết Nối &amp; Chat ID
           </button>
 
           <button
             type="button"
-            onClick={() => setActiveTab('code_sample')}
+            onClick={() => setActiveTab('templates')}
             className={`pb-2.5 px-3 border-b-2 flex items-center gap-1.5 transition ${
-              activeTab === 'code_sample'
+              activeTab === 'templates'
                 ? 'border-sky-600 text-sky-700'
                 : 'border-transparent text-slate-500 hover:text-slate-700'
             }`}
           >
-            <Code className="w-3.5 h-3.5" />
-            Mã Mẫu & Gửi Báo Hỏng Trực Tiếp
+            <Eye className="w-3.5 h-3.5" />
+            Xem Trước 3 Mẫu Tin Chuẩn DUE
           </button>
         </div>
 
@@ -419,151 +329,148 @@ guiThongBaoTelegram(noiDungBaoHong);`;
         <div className="p-6 overflow-y-auto space-y-5 text-xs text-slate-600">
           {activeTab === 'config' ? (
             <>
-              {/* Status Indicator */}
-              <div className={`p-3.5 rounded-xl border flex items-start gap-3 ${
-                chatId 
-                  ? 'bg-emerald-50/80 border-emerald-200 text-emerald-900' 
-                  : 'bg-amber-50/80 border-amber-200 text-amber-900'
-              }`}>
-                {chatId ? (
+              {/* Live Status Banner */}
+              <div
+                className={`p-3.5 rounded-xl border flex items-start gap-3 ${
+                  serverStatus?.tokenConfigured && chatId
+                    ? 'bg-emerald-50/80 border-emerald-200 text-emerald-900'
+                    : 'bg-amber-50/80 border-amber-200 text-amber-900'
+                }`}
+              >
+                {serverStatus?.tokenConfigured && chatId ? (
                   <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
                 ) : (
                   <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                 )}
-                <div className="flex-1">
-                  <div className="font-bold text-[13px] flex items-center justify-between">
-                    <span>{chatId ? `Đang kết nối: Chat ID ${chatId}` : 'Chưa cấu hình Chat ID Telegram!'}</span>
-                    {webhookInfo?.url && (
-                      <span className="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-semibold">
-                        Webhook Hoạt Động
+                <div className="flex-1 space-y-1">
+                  <div className="font-bold text-[13px] flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      {loadingStatus
+                        ? 'Đang kiểm tra kết nối máy chủ Telegram...'
+                        : serverStatus?.tokenConfigured
+                        ? chatId
+                          ? `Đã kết nối @${botUsername} • Chat ID: ${chatId}`
+                          : `Bot @${botUsername} sẵn sàng — Cần chọn Chat ID nhận thông báo`
+                        : `Chưa kích hoạt Bot Token cho @${botUsername}`}
+                    </span>
+                    {serverStatus?.mode && serverStatus.mode !== 'idle' && (
+                      <span className="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-bold uppercase">
+                        {serverStatus.mode === 'webhook'
+                          ? 'Webhook 2 Chiều'
+                          : 'Polling 2 Chiều Hoạt Động'}
                       </span>
                     )}
                   </div>
-                  <p className="text-[11px] mt-0.5 opacity-90">
-                    {chatId 
-                      ? `Hệ thống đã kết nối với bot @${BOT_USERNAME}. Khi có sự cố mới từ giảng đường, thông báo sẽ gửi kèm nút [Tiếp Nhận] và [Xử Lý Xong].` 
-                      : 'Nếu chưa có Chat ID, hãy bấm START với bot hoặc quét Chat ID tự động để kết nối.'}
+                  <p className="text-[11px] opacity-90">
+                    {serverStatus?.tokenSource === 'env'
+                      ? 'Bot Token đang được bảo vệ an toàn qua biến môi trường server (TELEGRAM_BOT_TOKEN).'
+                      : serverStatus?.tokenSource === 'config'
+                      ? 'Bot Token đang đồng bộ qua cấu hình máy chủ (khuyến nghị đặt TELEGRAM_BOT_TOKEN trong Settings -> Secrets).'
+                      : 'Hãy thêm TELEGRAM_BOT_TOKEN trong Settings -> Secrets hoặc nhập Bot Token phía dưới để kích hoạt @CSVC_DUE_bot.'}
                   </p>
                 </div>
               </div>
 
-              {/* Webhook Controller Card */}
+              {/* 2-Way Transport Controls */}
               <div className="bg-slate-900 text-slate-200 p-4 rounded-xl border border-slate-800 space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Globe className="w-4 h-4 text-sky-400" />
-                    <span className="font-bold text-white text-xs">Cơ Chế Webhook 2 Chiều</span>
+                    <span className="font-bold text-white text-xs">
+                      Kênh Tương Tác 2 Chiều (Nút Bấm &amp; Quét QR Phòng)
+                    </span>
                   </div>
-                  {webhookInfo?.url ? (
-                    <span className="text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded-md font-mono">
-                      URL: /api/telegram/webhook
-                    </span>
-                  ) : (
-                    <span className="text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2 py-0.5 rounded-md">
-                      Chưa cài đặt Webhook
-                    </span>
-                  )}
+                  <span className="text-[10px] bg-sky-500/20 text-sky-300 border border-sky-500/30 px-2 py-0.5 rounded-md font-mono">
+                    {serverStatus?.webhookInfo?.url ? 'WEBHOOK' : 'AUTO-POLLING'}
+                  </span>
                 </div>
                 <p className="text-[11px] text-slate-400 leading-relaxed">
-                  Webhook cho phép bot <b>@{BOT_USERNAME}</b> tự động nhận lệnh báo hỏng trực tiếp từ tin nhắn của Giảng viên và xử lý nút bấm <i>[Tiếp nhận / Hoàn tất]</i> tức thì.
+                  Hệ thống tự động lắng nghe thao tác bấm <b>[✅ Tiếp Nhận Xử Lý]</b>,{' '}
+                  <b>[🎉 Đã Khắc Phục Xong]</b> và lệnh quét QR phòng học từ bot{' '}
+                  <b className="text-sky-300">@{botUsername}</b> để đồng bộ tức thì về hệ thống DUE.
                 </p>
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
                     type="button"
                     onClick={handleSetWebhook}
-                    disabled={settingWebhook}
+                    disabled={settingWebhook || !serverStatus?.tokenConfigured}
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs transition disabled:opacity-50"
                   >
                     <Zap className={`w-3.5 h-3.5 ${settingWebhook ? 'animate-spin' : ''}`} />
-                    {settingWebhook ? 'Đang kích hoạt...' : '⚡ Kích Hoạt Webhook Tự Động'}
+                    {settingWebhook ? 'Đang bật...' : 'Kích Hoạt Webhook (HTTPS)'}
                   </button>
-
                   <button
                     type="button"
                     onClick={handleResetWebhook}
-                    disabled={resettingWebhook}
-                    className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium text-xs transition border border-slate-700"
+                    disabled={resettingWebhook || !serverStatus?.tokenConfigured}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs transition border border-slate-700 disabled:opacity-50"
                   >
                     <RefreshCw className={`w-3 h-3 ${resettingWebhook ? 'animate-spin text-sky-400' : ''}`} />
-                    Reset Webhook
+                    Dùng Polling 2 Chiều (Khuyên dùng)
                   </button>
                 </div>
               </div>
 
-              {/* Quick Setup Guide */}
-              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200/80 space-y-3">
-                <h4 className="font-bold text-slate-800 text-[12px] flex items-center gap-1.5">
+              {/* 2-Step Quick Guide */}
+              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2.5">
+                <h4 className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
                   <Radio className="w-4 h-4 text-sky-600" />
-                  Cách kích hoạt nhận thông báo Telegram (2 bước siêu tốc):
+                  Kết nối nhóm kỹ thuật nhận báo hỏng (2 bước):
                 </h4>
-                
-                <div className="space-y-2">
-                  <div className="flex items-start gap-2.5">
-                    <span className="w-5 h-5 rounded-full bg-sky-600 text-white font-bold flex items-center justify-center text-[10px] shrink-0 mt-0.5">1</span>
-                    <div className="flex-1">
-                      <span className="font-semibold text-slate-700">Mở Bot Telegram & Bấm Start:</span>
-                      <div className="mt-1 flex items-center gap-2">
-                        <a 
-                          href={`https://t.me/${BOT_USERNAME}`} 
-                          target="_blank" 
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-semibold text-[11px] shadow-xs transition"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                          Mở bot @{BOT_USERNAME} trên Telegram
-                        </a>
-                        <span className="text-[11px] text-slate-500">(hoặc thêm bot vào nhóm kỹ thuật của bạn)</span>
-                      </div>
-                    </div>
-                  </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={TELEGRAM_BOT_LINK}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow-xs transition"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>1. Mở bot @{botUsername} &amp; bấm START</span>
+                  </a>
 
-                  <div className="flex items-start gap-2.5 pt-1">
-                    <span className="w-5 h-5 rounded-full bg-sky-600 text-white font-bold flex items-center justify-center text-[10px] shrink-0 mt-0.5">2</span>
-                    <div className="flex-1">
-                      <span className="font-semibold text-slate-700">Quét tự động hoặc dán Chat ID:</span>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        Sau khi đã gửi tin nhắn bất kỳ cho bot, nhấn nút <b>"Quét Chat ID Tự Động"</b> bên dưới để hệ thống nhận diện tức thì.
-                      </p>
-                    </div>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={handleScanChats}
+                    disabled={scanning || !serverStatus?.tokenConfigured}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-xs transition disabled:bg-slate-300"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`} />
+                    <span>{scanning ? 'Đang quét...' : '2. Quét Chat ID Tự Động'}</span>
+                  </button>
                 </div>
+                <p className="text-[11px] text-slate-500">
+                  Mẹo: Bạn có thể gõ lệnh <code className="bg-slate-200 px-1 rounded">/id</code> trong cuộc trò chuyện hoặc nhóm có bot @{botUsername} để lấy Chat ID ngay lập tức.
+                </p>
               </div>
 
-              {/* Action: Scan & Auto Detect */}
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleScanChats}
-                  disabled={scanning}
-                  className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold transition shadow-xs disabled:bg-slate-300"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`} />
-                  {scanning ? 'Đang dò tin nhắn...' : '🔍 Quét Chat ID Tự Động'}
-                </button>
-              </div>
-
-              {/* Detected Chats List */}
+              {/* Detected Chats */}
               {detectedChats.length > 0 && (
                 <div className="space-y-1.5 p-3 bg-sky-50/70 border border-sky-200 rounded-xl">
-                  <div className="font-bold text-sky-900 text-[11px]">Chọn tài khoản / nhóm muốn nhận thông báo:</div>
+                  <div className="font-bold text-sky-900 text-[11px]">
+                    Chọn tài khoản / nhóm kỹ thuật muốn nhận thông báo:
+                  </div>
                   <div className="space-y-1 max-h-36 overflow-y-auto">
                     {detectedChats.map(c => (
-                      <div 
-                        key={c.id} 
+                      <div
+                        key={c.id}
                         className="flex items-center justify-between p-2 rounded-lg bg-white border border-sky-100 hover:border-sky-300 transition shadow-2xs"
                       >
                         <div>
                           <span className="font-bold text-slate-800 text-[11px]">{c.name}</span>
-                          <span className="text-[10px] text-slate-400 ml-2">ID: <code className="font-mono text-sky-700">{c.id}</code></span>
-                          <span className="text-[9px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded ml-1.5 uppercase font-medium">{c.type}</span>
+                          <span className="text-[10px] text-slate-400 ml-2">
+                            ID: <code className="font-mono text-sky-700">{c.id}</code>
+                          </span>
+                          <span className="text-[9px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded ml-1.5 uppercase font-medium">
+                            {c.type}
+                          </span>
                         </div>
                         <button
                           type="button"
-                          onClick={() => handleSelectChat(c.id)}
+                          onClick={() => handleSaveConfig(c.id)}
                           className="px-2.5 py-1 rounded-md bg-sky-600 hover:bg-sky-700 text-white font-bold text-[10px] transition flex items-center gap-1"
                         >
                           <Check className="w-3 h-3" />
-                          Chọn & Lưu
+                          Chọn &amp; Lưu
                         </button>
                       </div>
                     ))}
@@ -571,119 +478,144 @@ guiThongBaoTelegram(noiDungBaoHong);`;
                 </div>
               )}
 
-              {/* Manual Input Form */}
+              {/* Chat ID & Optional Server Token Setup */}
               <div className="space-y-3 pt-2 border-t border-slate-200">
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">Telegram Chat ID / Group ID:</label>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Telegram Chat ID / Group ID nhận báo hỏng:
+                  </label>
                   <div className="flex gap-2">
                     <input
                       type="text"
                       value={chatId}
-                      onChange={(e) => setChatId(e.target.value)}
-                      placeholder="Ví dụ: 12345678 (cá nhân) hoặc -1001234567890 (nhóm)"
+                      onChange={e => setChatId(e.target.value)}
+                      placeholder="Ví dụ: 123456789 (cá nhân) hoặc -1001234567890 (nhóm)"
                       className="flex-1 px-3 py-2 text-xs rounded-xl border border-slate-300 font-mono focus:outline-none focus:border-sky-500 bg-white"
                     />
                     <button
                       type="button"
-                      onClick={() => handleSave()}
-                      className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold transition shadow-xs"
+                      disabled={saving}
+                      onClick={() => handleSaveConfig()}
+                      className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white font-bold transition shadow-xs"
                     >
-                      Lưu Cấu Hình
+                      {saving ? 'Đang lưu...' : 'Lưu Cấu Hình'}
                     </button>
                   </div>
-                  <span className="text-[10px] text-slate-400 mt-1 block">
-                    💡 Mẹo: Bạn có thể chat với bot <b>@userinfobot</b> trên Telegram để xem nhanh Chat ID của mình.
-                  </span>
                 </div>
 
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Bot Token (Mặc định @{BOT_USERNAME}):</label>
-                  <input
-                    type="text"
-                    value={botToken}
-                    onChange={(e) => setBotToken(e.target.value)}
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 font-mono text-slate-600 focus:outline-none focus:border-sky-500 bg-slate-50"
-                  />
-                </div>
+                {serverStatus?.tokenSource !== 'env' && (
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                    <label className="font-bold text-slate-700 flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-sky-600" />
+                      <span>
+                        Cập nhật Bot Token (@{botUsername}) lên máy chủ{' '}
+                        {serverStatus?.tokenConfigured ? '(đã có token, chỉ nhập nếu muốn đổi)' : '*'}:
+                      </span>
+                    </label>
+                    <input
+                      type="password"
+                      value={newBotToken}
+                      onChange={e => setNewBotToken(e.target.value)}
+                      placeholder="Dán HTTP API Token từ @BotFather (được lưu bảo mật phía máy chủ)..."
+                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 font-mono focus:outline-none focus:border-sky-500 bg-white"
+                    />
+                  </div>
+                )}
               </div>
             </>
           ) : (
+            /* Exact 3 Templates Preview Tab */
             <div className="space-y-4">
-              {/* Code Sample & Direct Execution Tab */}
-              <div className="bg-slate-900 text-slate-200 p-4 rounded-xl border border-slate-800 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Code className="w-4 h-4 text-sky-400" />
-                    <span className="font-bold text-white text-xs">Mã Gửi Báo Hỏng Chuẩn Telegram API</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText(codeSnippet);
-                      setCopiedCode(true);
-                      setTimeout(() => setCopiedCode(false), 2000);
-                    }}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-sky-300 text-[11px] font-medium border border-slate-700 transition"
-                  >
-                    {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                    {copiedCode ? 'Đã sao chép' : 'Sao chép Code'}
-                  </button>
+              <div className="rounded-xl bg-slate-900 text-slate-100 p-4 border border-slate-800 space-y-2">
+                <div className="text-[11px] font-bold text-rose-400 uppercase tracking-wider">
+                  1. Khi có báo cáo sự cố mới (Kèm 2 nút bấm tương tác)
                 </div>
+                <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-200 bg-slate-950/70 p-3 rounded-lg border border-slate-800">
+{`🚨 BÁO CÁO SỰ CỐ THIẾT BỊ MỚI 🚨
 
-                <div className="bg-slate-950 p-3 rounded-lg border border-slate-800 text-[11px] font-mono text-emerald-300/90 overflow-x-auto max-h-56 leading-relaxed">
-                  <pre>{codeSnippet}</pre>
+💻 Thiết bị: Máy chiếu Viewsonic PA503W (SN: V0T241201123)
+📍 Vị trí: Phòng D105 - Phòng Tổ chức - Hành chính
+⚠️ Mức độ: ⚪ THẤP
+👤 Người báo cáo: Cán Bộ Khoa / Giảng Đường
+⏰ Thời gian: 09:29:42 6/8/2026
+
+📝 Mô tả chi tiết sự cố:
+Không kết nối được
+
+💻 Hệ thống Quản lý Thiết bị DUE`}
+                </pre>
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <div className="text-center py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-emerald-300 font-bold text-[11px]">
+                    [✅ Tiếp Nhận Xử Lý]
+                  </div>
+                  <div className="text-center py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-sky-300 font-bold text-[11px]">
+                    [🎉 Đã Khắc Phục Xong]
+                  </div>
                 </div>
               </div>
 
-              {/* Test Message Editor */}
-              <div className="bg-sky-50/70 p-4 rounded-xl border border-sky-200 space-y-3">
-                <div className="flex items-center justify-between">
-                  <label className="font-bold text-slate-800 text-xs">Nội dung thông báo hỏng hóc cần gửi:</label>
-                  <button
-                    type="button"
-                    onClick={() => setNoiDungBaoHong('⚠️ BÁO HỎNG THIẾT BỊ\n- Vị trí: Phòng họp số 3\n- Tình trạng: Máy chiếu không lên nguồn.')}
-                    className="text-[11px] text-sky-700 hover:underline font-medium"
-                  >
-                    Khôi phục mẫu mặc định
-                  </button>
+              <div className="rounded-xl bg-slate-900 text-slate-100 p-4 border border-slate-800 space-y-2">
+                <div className="text-[11px] font-bold text-amber-400 uppercase tracking-wider">
+                  2. Khi Kỹ thuật viên bấm [✅ Tiếp Nhận Xử Lý]
                 </div>
+                <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-200 bg-slate-950/70 p-3 rounded-lg border border-slate-800">
+{`⚙️ TIẾP NHẬN XỬ LÝ SỰ CỐ ⚙️
 
-                <textarea
-                  rows={3}
-                  value={noiDungBaoHong}
-                  onChange={(e) => setNoiDungBaoHong(e.target.value)}
-                  placeholder="Nhập nội dung thông báo..."
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-sky-300 font-medium focus:outline-none focus:border-sky-500 bg-white"
-                />
+💻 Thiết bị: Máy chiếu Viewsonic PA503W (SN: V0T241201123)
+📍 Vị trí: Phòng D105 - Phòng Tổ chức - Hành chính
+⚠️ Mức độ: ⚪ THẤP
+👤 Người báo cáo: Cán Bộ Khoa / Giảng Đường
+👨‍🔧 Kỹ thuật viên tiếp nhận: Nguyễn Văn A (Kỹ thuật DUE)
+⏰ Thời gian: 09:31:15 6/8/2026
 
-                <div className="flex items-center justify-between pt-1">
-                  <span className="text-[11px] text-slate-500">
-                    Sẽ gửi đến Chat ID: <strong className="font-mono text-slate-700">{chatId || '(Chưa cấu hình)'}</strong>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => guiThongBaoTelegram(noiDungBaoHong)}
-                    disabled={testing || !chatId.trim()}
-                    className="px-4 py-2 rounded-xl bg-gradient-to-r from-sky-600 to-blue-600 hover:from-sky-500 hover:to-blue-500 text-white font-bold text-xs shadow-md transition active:scale-95 flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    {testing ? 'Đang gửi tin...' : 'Chạy Lệnh Gửi Báo Hỏng'}
-                  </button>
+⚠️ Trạng thái: 🟡 Đang kiểm tra & sửa chữa
+
+💻 Hệ thống Quản lý Thiết bị DUE`}
+                </pre>
+              </div>
+
+              <div className="rounded-xl bg-slate-900 text-slate-100 p-4 border border-slate-800 space-y-2">
+                <div className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider">
+                  3. Khi Kỹ thuật viên bấm [🎉 Đã Khắc Phục Xong]
                 </div>
+                <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-200 bg-slate-950/70 p-3 rounded-lg border border-slate-800">
+{`✅ SỰ CỐ ĐÃ ĐƯỢC KHẮC PHỤC HOÀN TẤT ✅
+
+💻 Thiết bị: Máy chiếu Viewsonic PA503W (SN: V0T241201123)
+📍 Vị trí: Phòng D105 - Phòng Tổ chức - Hành chính
+👤 Người báo cáo: Cán Bộ Khoa / Giảng Đường
+👨‍🔧 Người xử lý: Nguyễn Văn A (Kỹ thuật DUE)
+⏰ Thời gian: 09:45:00 6/8/2026
+
+📝 Kết quả xử lý:
+Đã thay cáp tín hiệu HDMI và kiểm tra máy chiếu hoạt động bình thường
+
+⚠️ Trạng thái: 🟢 Đã xử lý thành công (Hoạt động bình thường)
+
+💻 Hệ thống Quản lý Thiết bị DUE`}
+                </pre>
               </div>
             </div>
           )}
 
-          {/* Status feedback message */}
+          {/* Feedback Banner */}
           {statusMessage && (
-            <div className={`p-3 rounded-xl text-[11px] font-medium border flex items-start gap-2 ${
-              statusMessage.type === 'success' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' :
-              statusMessage.type === 'error' ? 'bg-rose-50 border-rose-200 text-rose-800' :
-              'bg-sky-50 border-sky-200 text-sky-800'
-            }`}>
-              {statusMessage.type === 'success' ? <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" /> :
-               statusMessage.type === 'error' ? <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" /> :
-               <MessageSquare className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />}
+            <div
+              className={`p-3 rounded-xl text-[11px] font-medium border flex items-start gap-2 ${
+                statusMessage.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : statusMessage.type === 'error'
+                  ? 'bg-rose-50 border-rose-200 text-rose-800'
+                  : 'bg-sky-50 border-sky-200 text-sky-800'
+              }`}
+            >
+              {statusMessage.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              ) : statusMessage.type === 'error' ? (
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              ) : (
+                <MessageSquare className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
+              )}
               <span>{statusMessage.text}</span>
             </div>
           )}
@@ -694,11 +626,11 @@ guiThongBaoTelegram(noiDungBaoHong);`;
           <button
             type="button"
             onClick={handleSendTest}
-            disabled={testing || !chatId.trim()}
+            disabled={testing || !chatId.trim() || !serverStatus?.tokenConfigured}
             className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-bold text-xs transition flex items-center gap-1.5 shadow-xs"
           >
             <Send className="w-3.5 h-3.5" />
-            {testing ? 'Đang gửi thử...' : '🚀 Bắn Tin Tương Tác 2 Chiều'}
+            {testing ? 'Đang gửi thử...' : `Bắn Tin Mẫu Tới @${botUsername}`}
           </button>
 
           <button
@@ -713,4 +645,3 @@ guiThongBaoTelegram(noiDungBaoHong);`;
     </div>
   );
 };
-

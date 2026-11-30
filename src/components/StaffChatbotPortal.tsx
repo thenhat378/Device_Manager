@@ -66,7 +66,7 @@ interface ChatMessage {
   incidentSubmitted?: boolean;
 }
 
-const TELEGRAM_BOT_USERNAME = 'hotrogiangday_bot';
+const TELEGRAM_BOT_USERNAME = 'CSVC_DUE_bot';
 const TELEGRAM_BOT_LINK = `https://t.me/${TELEGRAM_BOT_USERNAME}`;
 
 const QUICK_PROMPTS = [
@@ -115,7 +115,7 @@ export const StaffChatbotPortal: React.FC<StaffChatbotPortalProps> = ({
         {
           id: 'welcome-staff',
           sender: 'bot',
-          text: `👋 Xin chào **${currentUser.name}** (${currentUser.department || 'Cán bộ Khoa/Giảng đường'})!\n\nTôi là **Trợ lý Ảo CSVC DUE**, sẵn sàng hỗ trợ Quý Thầy/Cô:\n• **Báo hỏng tức thì**: Gõ sự cố hoặc phòng học (ví dụ: *"Phòng D305 máy chiếu không lên"*).\n• **Phát thông báo qua Bot Telegram @hotrogiangday_bot**: Sự cố sẽ lập tức gửi đến Kỹ thuật viên trực ban tiếp nhận xử lý.\n• **Theo dõi lịch sử tiếp nhận & phản hồi**: Quý Thầy/Cô có thể theo dõi tiến độ xử lý và trích xuất báo cáo tại tab bên cạnh bất cứ lúc nào!`,
+          text: `👋 Xin chào **${currentUser.name}** (${currentUser.department || 'Cán bộ Khoa/Giảng đường'})!\n\nTôi là **Trợ lý Ảo CSVC DUE**, sẵn sàng hỗ trợ Quý Thầy/Cô:\n• **Báo hỏng tức thì**: Gõ sự cố hoặc phòng học (ví dụ: *"Phòng D305 máy chiếu không lên"*).\n• **Phát thông báo qua Bot Telegram @CSVC_DUE_bot**: Sự cố sẽ lập tức gửi đến Kỹ thuật viên trực ban tiếp nhận xử lý.\n• **Theo dõi lịch sử tiếp nhận & phản hồi**: Quý Thầy/Cô có thể theo dõi tiến độ xử lý và trích xuất báo cáo tại tab bên cạnh bất cứ lúc nào!`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         }
       ]);
@@ -508,7 +508,7 @@ export const StaffChatbotPortal: React.FC<StaffChatbotPortalProps> = ({
             Trợ Lý AI CSVC & Quản Lý Sự Cố Giảng Đường
           </h2>
           <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-            Hỗ trợ cán bộ khoa báo hỏng nhanh qua chatbot, tự động phát thông báo tới Bot Telegram <strong className="text-sky-300">@hotrogiangday_bot</strong>, theo dõi tiến trình tiếp nhận và trích xuất báo cáo.
+            Hỗ trợ cán bộ khoa báo hỏng nhanh qua chatbot, tự động phát thông báo tới Bot Telegram <strong className="text-sky-300">@CSVC_DUE_bot</strong>, theo dõi tiến trình tiếp nhận và trích xuất báo cáo.
           </p>
         </div>
 
@@ -519,7 +519,7 @@ export const StaffChatbotPortal: React.FC<StaffChatbotPortalProps> = ({
             target="_blank"
             rel="noopener noreferrer"
             className="flex-1 md:flex-initial inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-600 to-blue-600 hover:from-sky-500 hover:to-blue-500 text-white px-4 py-2.5 text-xs font-bold shadow-lg shadow-sky-900/30 transition transform active:scale-95 border border-white/20"
-            title="Nhấn để mở kênh Bot Telegram CSVC @hotrogiangday_bot"
+            title="Nhấn để mở kênh Bot Telegram CSVC @CSVC_DUE_bot"
           >
             <Send className="h-4 w-4 text-sky-100" />
             <span>Telegram Bot: @{TELEGRAM_BOT_USERNAME}</span>

@@ -41,11 +41,18 @@ import { DeviceInventory } from './components/DeviceInventory';
 import { QRScannerModal } from './components/QRScannerModal';
 import { QRGeneratorModal } from './components/QRGeneratorModal';
 import { BatchQRPrintModal } from './components/BatchQRPrintModal';
+import { RoomQRPrintModal } from './components/RoomQRPrintModal';
+import { PublicRoomReportView } from './components/PublicRoomReportView';
 import { ToastContainer } from './components/ToastContainer';
 import { AdminProfileModal } from './components/AdminProfileModal';
 import { QuickChatbot } from './components/QuickChatbot';
 import { TelegramConfigModal } from './components/TelegramConfigModal';
 import { StaffChatbotPortal } from './components/StaffChatbotPortal';
+import {
+  TELEGRAM_BOT_USERNAME,
+  parseScannedQrPayload,
+  normalizeRoomName
+} from './lib/telegramRoomQr';
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(() => {
@@ -96,17 +103,22 @@ export default function App() {
   const [selectedQRDevice, setSelectedQRDevice] = useState<Device | null>(null);
 
   const [isBatchQRPrintOpen, setIsBatchQRPrintOpen] = useState(false);
+  const [isRoomQRPrintOpen, setIsRoomQRPrintOpen] = useState(false);
 
-  // Telegram Integration State
-  const [telegramChatId, setTelegramChatId] = useState<string>(() => localStorage.getItem('DUE_TELEGRAM_CHAT_ID') || '');
-  const [telegramBotToken, setTelegramBotToken] = useState<string>(() => {
-    const saved = localStorage.getItem('DUE_TELEGRAM_BOT_TOKEN');
-    if (!saved || saved.includes('8715568190')) {
-      localStorage.setItem('DUE_TELEGRAM_BOT_TOKEN', '8611136413:AAHYvr_pXyA6sjC-2SlVI0WPUcqq5K8S5iI');
-      return '8611136413:AAHYvr_pXyA6sjC-2SlVI0WPUcqq5K8S5iI';
-    }
-    return saved;
+  // Public Classroom QR Quick Report Mode (from ?reportRoom=...&hall=...)
+  const [publicReportRoom, setPublicReportRoom] = useState<{ room: string; lectureHall: string } | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    const roomParam = params.get('reportRoom');
+    if (!roomParam) return null;
+    return {
+      room: roomParam.trim(),
+      lectureHall: (params.get('hall') || params.get('lectureHall') || '').trim()
+    };
   });
+
+  // Telegram Integration State (Chat ID only — Bot Token stays securely on server)
+  const [telegramChatId, setTelegramChatId] = useState<string>(() => localStorage.getItem('DUE_TELEGRAM_CHAT_ID') || '');
   const [isTelegramModalOpen, setIsTelegramModalOpen] = useState(false);
 
   // PWA Install Prompt State
@@ -303,22 +315,13 @@ export default function App() {
       (error) => handleFirestoreError(error, OperationType.LIST, 'inventories')
     );
 
-    // Sync app_config (Telegram settings) across all sessions in real-time
+    // Sync app_config (Telegram Chat ID) across all sessions in real-time
     const unsubConfig = onSnapshot(doc(db, 'settings', 'app_config'), (snapshot) => {
       if (snapshot.exists()) {
         const data = snapshot.data();
         if (data?.telegramChatId) {
           setTelegramChatId(data.telegramChatId);
           localStorage.setItem('DUE_TELEGRAM_CHAT_ID', data.telegramChatId);
-        }
-        if (data?.telegramBotToken) {
-          if (data.telegramBotToken.includes('8715568190')) {
-            setTelegramBotToken('8611136413:AAHYvr_pXyA6sjC-2SlVI0WPUcqq5K8S5iI');
-            localStorage.setItem('DUE_TELEGRAM_BOT_TOKEN', '8611136413:AAHYvr_pXyA6sjC-2SlVI0WPUcqq5K8S5iI');
-          } else {
-            setTelegramBotToken(data.telegramBotToken);
-            localStorage.setItem('DUE_TELEGRAM_BOT_TOKEN', data.telegramBotToken);
-          }
         }
       }
     }, (error) => {
@@ -620,86 +623,97 @@ export default function App() {
 
   // Incident Actions
   const handleAddIncident = async (report: Omit<IncidentReport, 'id' | 'reportedAt' | 'status'>) => {
+    const dev = devices.find(d => d.id === report.deviceId || (report.deviceSn && report.deviceSn !== 'N/A' && d.serialNumber === report.deviceSn));
+    const nowIso = new Date().toISOString();
+
     const newReport: Omit<IncidentReport, 'id'> = {
-      reportedAt: new Date().toISOString(),
+      reportedAt: nowIso,
       status: 'open',
-      ...report
+      ...report,
+      lectureHall: report.lectureHall || dev?.location.lectureHall || '',
+      telegramBot: `@${TELEGRAM_BOT_USERNAME}`
     };
 
-    const dev = devices.find(d => d.id === report.deviceId || d.serialNumber === report.deviceSn);
-
-    addToast(`Báo Báo Sự Cố Khẩn Cấp [${report.severity.toUpperCase()}]`, `Ghi nhận sự cố tại ${report.faculty} - ${report.room} cho ${report.deviceName} (${report.deviceSn}). Trạng thái: Hư hỏng!`, 'error', report.deviceSn);
+    addToast(
+      `Ghi Nhận Sự Cố [${(report.severity || 'medium').toUpperCase()}]`,
+      `Đã tạo phiếu sự cố tại ${report.room}${newReport.lectureHall ? ` - ${newReport.lectureHall}` : ''} cho ${report.deviceName}.`,
+      'error',
+      report.deviceSn
+    );
 
     try {
-      await addDoc(collection(db, 'incidents'), sanitizeForFirestore(newReport));
+      const docRef = await addDoc(collection(db, 'incidents'), sanitizeForFirestore(newReport));
       if (dev && dev.status !== 'damaged') {
-         await updateDoc(doc(db, 'devices', dev.id), { status: 'damaged', updatedAt: new Date().toISOString() });
+        await updateDoc(doc(db, 'devices', dev.id), { status: 'damaged', updatedAt: nowIso });
       }
 
-      // Send Notifications exclusively to Telegram Bot @hotrogiangday_bot
-      await sendTelegramAlert(newReport, 'new');
-
+      // Send formatted interactive Telegram alert to @CSVC_DUE_bot with real Firestore ID
+      await sendTelegramAlert({ ...newReport, id: docRef.id }, 'new');
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'incidents');
     }
   };
 
-  const escapeHTML = (str: string) => {
-    return (str || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
-  };
-
-  const sendTelegramAlert = async (incident: any, eventType: 'new' | 'accepted' | 'resolved', resolutionNotes?: string) => {
-    const rawToken = telegramBotToken || localStorage.getItem('DUE_TELEGRAM_BOT_TOKEN');
-    const token = (!rawToken || rawToken.includes('8715568190')) ? '8611136413:AAHYvr_pXyA6sjC-2SlVI0WPUcqq5K8S5iI' : rawToken;
-    const chatId = telegramChatId || localStorage.getItem('DUE_TELEGRAM_CHAT_ID');
+  const sendTelegramAlert = async (
+    incident: Partial<IncidentReport>,
+    eventType: 'new' | 'accepted' | 'resolved',
+    resolutionNotes?: string
+  ) => {
+    const chatId = telegramChatId || localStorage.getItem('DUE_TELEGRAM_CHAT_ID') || '';
+    const techLabel = currentUser?.name
+      ? `${currentUser.name} (Kỹ thuật DUE)`
+      : 'Kỹ thuật viên (Kỹ thuật DUE)';
 
     try {
       const res = await fetch('/api/telegram/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          token,
           chatId: chatId || undefined,
           incident,
           eventType,
           resolutionNotes,
-          updatedBy: currentUser?.name || 'Cán Bộ Kỹ Thuật'
+          updatedBy: techLabel
         })
       });
 
       const resData = await res.json();
       if (!res.ok) {
         const errMsg = resData.error || '';
-        if (resData.noChatId || !chatId || errMsg.includes('chat not found') || errMsg.includes('chat_id is empty') || errMsg.includes('Bad Request')) {
+        if (resData.noChatId || !chatId || errMsg.includes('chat not found') || errMsg.includes('TELEGRAM_BOT_TOKEN')) {
           addToast(
             'Lưu Sự Cố Thành Công',
-            'Sự cố đã được ghi nhận vào hệ thống. Nhấn vào đây để kết nối nhận thông báo tự động qua bot Telegram @hotrogiangday_bot.',
+            `Sự cố đã lưu vào hệ thống. Nhấn vào đây để cấu hình nhận thông báo qua bot @${TELEGRAM_BOT_USERNAME}.`,
             'info',
             incident?.deviceSn,
             () => setIsTelegramModalOpen(true)
           );
         } else {
           addToast(
-            'Đã Tiếp Nhận Phiếu Sự Cố',
-            `Phiếu đã lưu thành công. (Thông báo Telegram: ${errMsg})`,
-            'info',
+            'Đã Lưu Phiếu Sự Cố',
+            `Phiếu đã lưu thành công. (Telegram: ${errMsg})`,
+            'warning',
             incident?.deviceSn,
             () => setIsTelegramModalOpen(true)
           );
         }
         return false;
-      } else {
-        addToast(
-          '🚀 Đã Phát Tin Tới Telegram',
-          `Cảnh báo sự cố đã gửi tới bot @hotrogiangday_bot thành công (Chat ID: ${resData.sentToChatId || chatId})!`,
-          'success',
-          incident?.deviceSn
-        );
-        return true;
       }
+
+      const actionLabel =
+        eventType === 'new'
+          ? 'Đã gửi báo cáo sự cố mới'
+          : eventType === 'accepted'
+          ? 'Đã cập nhật tiếp nhận xử lý'
+          : 'Đã cập nhật hoàn tất khắc phục';
+
+      addToast(
+        `🚀 ${actionLabel} tới Telegram`,
+        `Thông báo đã đồng bộ tới bot @${TELEGRAM_BOT_USERNAME} (Chat ID: ${resData.sentToChatId || chatId}).`,
+        'success',
+        incident?.deviceSn
+      );
+      return true;
     } catch (err: any) {
       console.error('Error sending Telegram alert from frontend:', err);
       return false;
@@ -708,30 +722,51 @@ export default function App() {
 
   const handleResolveIncident = async (incidentId: string, resolutionNotes: string) => {
     const inc = incidents.find(i => i.id === incidentId);
-    
-    if (inc) {
-      addToast('Đã Khắc Phục Sự Cố', `Sự cố của ${inc.deviceName} (${inc.deviceSn}) đã được ghi nhận xử lý xong.`, 'success', inc.deviceSn);
-      
-      const dev = devices.find(d => d.id === inc.deviceId || d.serialNumber === inc.deviceSn);
-      if (dev && dev.status === 'damaged') {
-        try {
-          await updateDoc(doc(db, 'devices', dev.id), { status: 'active', updatedAt: new Date().toISOString() });
-        } catch (err) {
-          console.error("Error updating device status upon incident resolution:", err);
-        }
-      }
-
-      // Send Notifications exclusively to Telegram Bot @hotrogiangday_bot
-      await sendTelegramAlert(inc, 'resolved', resolutionNotes);
-    }
+    const nowIso = new Date().toISOString();
+    const resolverName = currentUser?.name
+      ? `${currentUser.name} (Kỹ thuật DUE)`
+      : 'Kỹ thuật viên (Kỹ thuật DUE)';
+    const finalNotes = (resolutionNotes || '').trim() || 'Đã kiểm tra và khắc phục sự cố, thiết bị hoạt động bình thường';
 
     try {
-      await updateDoc(doc(db, 'incidents', incidentId), { 
-        status: 'resolved', 
-        resolvedAt: new Date().toISOString(), 
-        resolutionNotes,
-        responderName: currentUser?.name || 'Kỹ thuật viên CSVC'
+      await updateDoc(doc(db, 'incidents', incidentId), {
+        status: 'resolved',
+        resolvedAt: nowIso,
+        resolutionNotes: finalNotes,
+        responderName: resolverName
       });
+
+      if (inc) {
+        addToast(
+          'Đã Khắc Phục Sự Cố',
+          `Sự cố của ${inc.deviceName} (${inc.deviceSn}) đã được ghi nhận xử lý xong.`,
+          'success',
+          inc.deviceSn
+        );
+
+        const dev = devices.find(
+          d => d.id === inc.deviceId || (inc.deviceSn && inc.deviceSn !== 'N/A' && d.serialNumber === inc.deviceSn)
+        );
+        if (dev && dev.status === 'damaged') {
+          try {
+            await updateDoc(doc(db, 'devices', dev.id), { status: 'active', updatedAt: nowIso });
+          } catch (err) {
+            console.error('Error updating device status upon incident resolution:', err);
+          }
+        }
+
+        await sendTelegramAlert(
+          {
+            ...inc,
+            lectureHall: inc.lectureHall || dev?.location.lectureHall || '',
+            resolvedAt: nowIso,
+            responderName: resolverName,
+            resolutionNotes: finalNotes
+          },
+          'resolved',
+          finalNotes
+        );
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `incidents/${incidentId}`);
     }
@@ -739,21 +774,42 @@ export default function App() {
 
   const handleAcceptIncident = async (incidentId: string, acceptanceNotes?: string) => {
     const inc = incidents.find(i => i.id === incidentId);
-    
-    if (inc) {
-      addToast('Đã Tiếp Nhận Sự Cố', `Sự cố của ${inc.deviceName} (${inc.deviceSn}) đã được tiếp nhận để xử lý.`, 'info', inc.deviceSn);
-      
-      // Send Notifications exclusively to Telegram Bot @hotrogiangday_bot
-      await sendTelegramAlert(inc, 'accepted', acceptanceNotes);
-    }
+    const nowIso = new Date().toISOString();
+    const acceptedBy = currentUser?.name
+      ? `${currentUser.name} (Kỹ thuật DUE)`
+      : 'Kỹ thuật viên (Kỹ thuật DUE)';
 
     try {
-      await updateDoc(doc(db, 'incidents', incidentId), { 
+      await updateDoc(doc(db, 'incidents', incidentId), {
         status: 'in_progress',
-        acceptedBy: currentUser?.name || 'Kỹ thuật viên CSVC',
-        acceptedAt: new Date().toISOString(),
-        acceptanceNotes: acceptanceNotes || 'Đã tiếp nhận yêu cầu và đang phân công xử lý.'
+        acceptedBy,
+        acceptedAt: nowIso,
+        acceptanceNotes: acceptanceNotes || 'Đã tiếp nhận yêu cầu và đang kiểm tra sửa chữa.'
       });
+
+      if (inc) {
+        addToast(
+          'Đã Tiếp Nhận Sự Cố',
+          `Sự cố của ${inc.deviceName} (${inc.deviceSn}) đã được tiếp nhận xử lý.`,
+          'info',
+          inc.deviceSn
+        );
+
+        const dev = devices.find(
+          d => d.id === inc.deviceId || (inc.deviceSn && inc.deviceSn !== 'N/A' && d.serialNumber === inc.deviceSn)
+        );
+
+        await sendTelegramAlert(
+          {
+            ...inc,
+            lectureHall: inc.lectureHall || dev?.location.lectureHall || '',
+            acceptedBy,
+            acceptedAt: nowIso
+          },
+          'accepted',
+          acceptanceNotes
+        );
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `incidents/${incidentId}`);
     }
@@ -772,6 +828,23 @@ export default function App() {
     setSelectedQRDevice(device);
     setIsQRGenOpen(true);
   };
+
+  // If opened from a classroom QR web link (?reportRoom=...&hall=...), show instant public report view
+  if (publicReportRoom) {
+    return (
+      <PublicRoomReportView
+        room={publicReportRoom.room}
+        lectureHall={publicReportRoom.lectureHall}
+        onExitToApp={() => {
+          setPublicReportRoom(null);
+          if (typeof window !== 'undefined') {
+            const cleanUrl = window.location.pathname;
+            window.history.replaceState({}, '', cleanUrl);
+          }
+        }}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-100/70 font-sans text-slate-800 antialiased selection:bg-blue-600 selection:text-white">
@@ -793,42 +866,18 @@ export default function App() {
         isInstallable={isInstallable}
         onInstallApp={handleInstallApp}
         onOpenQuickScan={() => handleOpenScannerWithCallback((scannedValue) => {
-          let sn = scannedValue.trim();
-
-          // Try parsing as URL first in case QR contains full link
-          if (sn.startsWith('http://') || sn.startsWith('https://')) {
-            try {
-              const url = new URL(sn);
-              const snParam = url.searchParams.get('sn') || url.searchParams.get('serialNumber');
-              const roomParam = url.searchParams.get('room') || url.searchParams.get('roomName');
-              const idParam = url.searchParams.get('id') || url.searchParams.get('deviceId');
-              if (snParam) {
-                sn = snParam;
-              } else if (roomParam) {
-                sn = `ROOM:${roomParam}`;
-              } else if (idParam) {
-                sn = idParam;
-              }
-            } catch (urlErr) {
-              console.warn('Failed to parse scanned URL:', urlErr);
-            }
+          const parsed = parseScannedQrPayload(scannedValue);
+          if (parsed.type === 'room') {
+            setActiveTab('maintenance');
+            addToast(
+              'Quét mã phòng học thành công',
+              `Đã nhận diện ${parsed.value}${parsed.lectureHall ? ` (${parsed.lectureHall})` : ''}. Vui lòng chọn thiết bị trong mục Báo cáo sự cố.`,
+              'success'
+            );
+            return;
           }
 
-          try {
-            const parsed = JSON.parse(scannedValue);
-            if (parsed) {
-              if (parsed.type === 'room' && parsed.room) {
-                sn = `ROOM:${parsed.room}`;
-              } else if (parsed.room) {
-                sn = `ROOM:${parsed.room}`;
-              } else if (parsed.sn) {
-                sn = parsed.sn;
-              }
-            }
-          } catch (e) {
-            // Not a JSON string
-          }
-
+          const sn = parsed.value;
           const dev = devices.find(d => d.serialNumber.toLowerCase() === sn.toLowerCase() || d.id === sn);
           if (dev) {
             setSelectedInventoryDevice(dev);
@@ -840,17 +889,14 @@ export default function App() {
               dev.serialNumber
             );
           } else {
-            // Check if it's a room code
-            const isRoomPrefix = sn.toUpperCase().startsWith('ROOM:');
-            const matchedRoom = isRoomPrefix ? sn.substring(5).trim() : sn;
-            const normRoom = matchedRoom.toLowerCase().replace(/^(phòng|phong|p\.|p)\s*/g, '').trim();
-            const hasRoomDevices = devices.some(d => d.location.room && d.location.room.toLowerCase().replace(/^(phòng|phong|p\.|p)\s*/g, '').trim() === normRoom);
+            const normRoom = normalizeRoomName(sn);
+            const hasRoomDevices = devices.some(d => d.location.room && normalizeRoomName(d.location.room) === normRoom);
 
             if (hasRoomDevices) {
               setActiveTab('maintenance');
               addToast(
                 'Quét mã phòng thành công', 
-                `Đã phát hiện phòng học: "${matchedRoom}". Hãy nhấn Quét Camera trên tab Báo sự cố để chọn phòng này.`, 
+                `Đã phát hiện phòng học: "${sn}". Hãy mở tab Báo sự cố để chọn thiết bị trong phòng này.`, 
                 'success'
               );
             } else {
@@ -901,6 +947,7 @@ export default function App() {
                 onOpenScanner={handleOpenScannerWithCallback}
                 onOpenQRGenerator={handleOpenQRGenerator}
                 onOpenBatchQRPrint={() => setIsBatchQRPrintOpen(true)}
+                onOpenRoomQRPrint={() => setIsRoomQRPrintOpen(true)}
                 onImportDevices={handleImportDevices}
                 onDeleteMultipleDevices={handleDeleteMultipleDevices}
                 onTransferDevice={(device) => {
@@ -919,7 +966,6 @@ export default function App() {
                   onAddIncident={handleAddIncident}
                   onOpenTelegramModal={() => setIsTelegramModalOpen(true)}
                   telegramChatId={telegramChatId}
-                  telegramBotToken={telegramBotToken}
                   onAddToast={addToast}
                 />
               ) : (
@@ -935,6 +981,8 @@ export default function App() {
                   onResolveIncident={handleResolveIncident}
                   onAcceptIncident={handleAcceptIncident}
                   onOpenScanner={handleOpenScannerWithCallback}
+                  onOpenRoomQRPrint={() => setIsRoomQRPrintOpen(true)}
+                  onOpenTelegramConfig={() => setIsTelegramModalOpen(true)}
                   onReturnToDevices={() => setActiveTab('devices')}
                 />
               )
@@ -1016,6 +1064,13 @@ export default function App() {
         devices={devices}
       />
 
+      {/* Classroom QR Code Batch Printer Modal (Telegram Quick Incident Report) */}
+      <RoomQRPrintModal
+        isOpen={isRoomQRPrintOpen}
+        onClose={() => setIsRoomQRPrintOpen(false)}
+        devices={devices}
+      />
+
       {/* Admin Profile Settings Modal */}
       {currentUser && (
         <AdminProfileModal
@@ -1044,13 +1099,11 @@ export default function App() {
         isOpen={isTelegramModalOpen}
         onClose={() => setIsTelegramModalOpen(false)}
         currentChatId={telegramChatId}
-        currentBotToken={telegramBotToken}
-        onSaved={(newChatId, newBotToken) => {
+        onSaved={(newChatId) => {
           setTelegramChatId(newChatId);
-          setTelegramBotToken(newBotToken);
           addToast(
             '✅ Đã Kết Nối Telegram',
-            `Đã lưu Chat ID [${newChatId}] thành công. Mọi sự cố phòng học sẽ được bắn trực tiếp tới Telegram này!`,
+            `Đã lưu Chat ID [${newChatId}] thành công. Mọi sự cố phòng học sẽ gửi tức thì tới @${TELEGRAM_BOT_USERNAME}!`,
             'success'
           );
         }}

@@ -301,15 +301,15 @@ export const Header: React.FC<HeaderProps> = ({
             {/* Telegram Bot Button */}
             {currentUser && (
               <a
-                href="https://t.me/hotrogiangday_bot"
+                href="https://t.me/CSVC_DUE_bot"
                 target="_blank"
                 rel="noopener noreferrer"
                 className={`flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-bold transition active:scale-95 ${styles.telegramBtn}`}
-                title="Kênh Telegram Kỹ thuật CSVC: @hotrogiangday_bot"
+                title="Kênh Telegram Kỹ thuật CSVC: @CSVC_DUE_bot"
                 id="header-telegram-btn"
               >
                 <Send className={`h-3.5 w-3.5 sm:h-4 sm:w-4 ${styles.telegramIcon}`} />
-                <span className="hidden xs:inline font-mono">@hotrogiangday_bot</span>
+                <span className="hidden xs:inline font-mono">@CSVC_DUE_bot</span>
               </a>
             )}
 
