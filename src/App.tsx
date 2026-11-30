@@ -105,16 +105,34 @@ export default function App() {
   const [isBatchQRPrintOpen, setIsBatchQRPrintOpen] = useState(false);
   const [isRoomQRPrintOpen, setIsRoomQRPrintOpen] = useState(false);
 
-  // Public Classroom QR Quick Report Mode (from ?reportRoom=...&hall=...)
-  const [publicReportRoom, setPublicReportRoom] = useState<{ room: string; lectureHall: string } | null>(() => {
+  // Public Classroom Barcode/QR Quick Chat Report Mode (zero login required)
+  const [publicReportRoom, setPublicReportRoom] = useState<{
+    room: string;
+    lectureHall: string;
+    initialCode?: string;
+  } | null>(() => {
     if (typeof window === 'undefined') return null;
     const params = new URLSearchParams(window.location.search);
     const roomParam = params.get('reportRoom');
-    if (!roomParam) return null;
-    return {
-      room: roomParam.trim(),
-      lectureHall: (params.get('hall') || params.get('lectureHall') || '').trim()
-    };
+    const scanParam = params.get('scan') || params.get('code');
+    const quickParam = params.get('quickReport');
+    if (roomParam) {
+      return {
+        room: roomParam.trim(),
+        lectureHall: (params.get('hall') || params.get('lectureHall') || '').trim()
+      };
+    }
+    if (scanParam) {
+      return {
+        room: '',
+        lectureHall: '',
+        initialCode: scanParam.trim()
+      };
+    }
+    if (quickParam === '1' || quickParam === 'true') {
+      return { room: '', lectureHall: '' };
+    }
+    return null;
   });
 
   // Telegram Integration State (Chat ID only — Bot Token stays securely on server)
@@ -829,12 +847,13 @@ export default function App() {
     setIsQRGenOpen(true);
   };
 
-  // If opened from a classroom QR web link (?reportRoom=...&hall=...), show instant public report view
+  // Public zero-login Scan-and-Chat quick fault reporting view
   if (publicReportRoom) {
     return (
       <PublicRoomReportView
         room={publicReportRoom.room}
         lectureHall={publicReportRoom.lectureHall}
+        initialCode={publicReportRoom.initialCode}
         onExitToApp={() => {
           setPublicReportRoom(null);
           if (typeof window !== 'undefined') {
@@ -917,10 +936,13 @@ export default function App() {
 
       {/* Main Container */}
       {!currentUser ? (
-        <LoginForm onLoginSuccess={(u) => {
-          setCurrentUser(u);
-          addToast('Đăng nhập thành công', `Xin chào ${u.name}!`, 'success');
-        }} />
+        <LoginForm
+          onLoginSuccess={(u) => {
+            setCurrentUser(u);
+            addToast('Đăng nhập thành công', `Xin chào ${u.name}!`, 'success');
+          }}
+          onOpenQuickReport={() => setPublicReportRoom({ room: '', lectureHall: '' })}
+        />
       ) : (
         <div className="mx-auto max-w-7xl px-3 sm:px-6 lg:px-8 py-4 sm:py-6 flex flex-col lg:flex-row gap-6">
           

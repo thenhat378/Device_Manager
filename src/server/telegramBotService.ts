@@ -18,6 +18,7 @@ import {
   formatRoomDisplay,
   formatRoomLocation,
   decodeRoomStartParam,
+  parseScannedQrPayload,
   escapeTelegramHTML,
   buildIncidentTelegramHTML,
   type IncidentTelegramPayload
@@ -279,6 +280,69 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       return matched;
     } catch (err) {
       console.warn('[Telegram] Failed fetching room devices from Firestore:', err);
+      return [];
+    }
+  }
+
+  async function findDeviceByCode(rawCode: string) {
+    const db = getFirestoreDb();
+    const cleaned = sanitizePlainText(rawCode, 120).toLowerCase();
+    if (!db || !cleaned) return null;
+
+    try {
+      const snap = await getDocs(collection(db, 'devices'));
+      for (const docSnap of snap.docs) {
+        if (docSnap.id === '_settings') continue;
+        const d = docSnap.data() as any;
+        const sn = String(d?.serialNumber || '').trim().toLowerCase();
+        if (docSnap.id.toLowerCase() === cleaned || (sn && sn === cleaned)) {
+          return {
+            id: docSnap.id,
+            name: d.name || 'Thiết bị',
+            serialNumber: d.serialNumber || 'N/A',
+            faculty: d.location?.faculty || '',
+            lectureHall: d.location?.lectureHall || '',
+            room: d.location?.room || '',
+            status: d.status || 'active'
+          };
+        }
+      }
+      return null;
+    } catch (err) {
+      console.warn('[Public Scan] Failed looking up device by code:', err);
+      return null;
+    }
+  }
+
+  async function listAvailableRooms() {
+    const db = getFirestoreDb();
+    if (!db) return [];
+    try {
+      const snap = await getDocs(collection(db, 'devices'));
+      const map = new Map<string, { room: string; lectureHall: string; faculty: string; deviceCount: number }>();
+      snap.forEach(docSnap => {
+        if (docSnap.id === '_settings') return;
+        const d = docSnap.data() as any;
+        const rawRoom = String(d?.location?.room || '').trim();
+        if (!rawRoom) return;
+        const rawHall = String(d?.location?.lectureHall || '').trim();
+        const rawFaculty = String(d?.location?.faculty || '').trim();
+        const key = `${normalizeRoomName(rawRoom)}__${rawHall.toLowerCase()}`;
+        const existing = map.get(key);
+        if (existing) {
+          existing.deviceCount += 1;
+        } else {
+          map.set(key, {
+            room: rawRoom,
+            lectureHall: rawHall,
+            faculty: rawFaculty,
+            deviceCount: 1
+          });
+        }
+      });
+      return Array.from(map.values()).sort((a, b) => a.room.localeCompare(b.room, 'vi'));
+    } catch (err) {
+      console.warn('[Public Rooms] Failed listing rooms:', err);
       return [];
     }
   }
@@ -1447,6 +1511,103 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         });
       } catch (err: any) {
         res.status(500).json({ error: err?.message || 'Lỗi tải danh sách thiết bị phòng' });
+      }
+    });
+
+    // 9b. Public Barcode / QR Code Resolver (resolves Room QR, Telegram QR, 1D Room Barcode, or Device SN Barcode without login)
+    app.get('/api/public/resolve-scan', async (req: Request, res: Response) => {
+      try {
+        const rawCode = sanitizePlainText(req.query.code, 400);
+        if (!rawCode) {
+          return res.status(400).json({ error: 'Thiếu dữ liệu mã vạch / QR cần tra cứu.' });
+        }
+
+        const parsed = parseScannedQrPayload(rawCode);
+
+        if (parsed.type === 'room') {
+          const roomDevices = await fetchDevicesInRoom(parsed.value, parsed.lectureHall);
+          return res.json({
+            success: true,
+            mode: 'room',
+            room: roomDevices[0]?.room || formatRoomDisplay(parsed.value),
+            lectureHall: parsed.lectureHall || roomDevices[0]?.lectureHall || '',
+            faculty: roomDevices[0]?.faculty || parsed.lectureHall || 'Phòng Cơ sở vật chất',
+            matchedDevice: null,
+            devices: roomDevices
+          });
+        }
+
+        // Try matching a registered device Serial Number / ID first
+        const matchedDevice = await findDeviceByCode(parsed.value);
+        if (matchedDevice) {
+          const roomDevices = matchedDevice.room
+            ? await fetchDevicesInRoom(matchedDevice.room, matchedDevice.lectureHall)
+            : [matchedDevice];
+          return res.json({
+            success: true,
+            mode: 'device',
+            room: matchedDevice.room || 'Chưa rõ phòng',
+            lectureHall: matchedDevice.lectureHall || '',
+            faculty: matchedDevice.faculty || matchedDevice.lectureHall || 'Phòng Cơ sở vật chất',
+            matchedDevice,
+            devices: roomDevices.length > 0 ? roomDevices : [matchedDevice]
+          });
+        }
+
+        // Otherwise treat as a classroom 1D barcode / plain room label (e.g. "D105", "P.A101")
+        const roomDevices = await fetchDevicesInRoom(parsed.value);
+        return res.json({
+          success: true,
+          mode: 'room',
+          room: roomDevices[0]?.room || formatRoomDisplay(parsed.value),
+          lectureHall: roomDevices[0]?.lectureHall || '',
+          faculty: roomDevices[0]?.faculty || 'Phòng Cơ sở vật chất',
+          matchedDevice: null,
+          devices: roomDevices
+        });
+      } catch (err: any) {
+        res.status(500).json({ error: err?.message || 'Không thể nhận diện mã vừa quét.' });
+      }
+    });
+
+    // 9c. Public Classroom List (lightweight fallback list if user types room manually)
+    app.get('/api/public/rooms', async (_req: Request, res: Response) => {
+      try {
+        const rooms = await listAvailableRooms();
+        res.json({ success: true, rooms });
+      } catch (err: any) {
+        res.status(500).json({ error: err?.message || 'Không thể tải danh sách phòng.' });
+      }
+    });
+
+    // 9d. Public Incident Live Status (safe progress fields only, for real-time technician replies in quick chat)
+    app.get('/api/public/incident-status/:id', async (req: Request, res: Response) => {
+      try {
+        const incidentId = sanitizePlainText(req.params.id, 120);
+        if (!incidentId) {
+          return res.status(400).json({ error: 'Thiếu mã phiếu sự cố.' });
+        }
+        const inc: any = await getIncidentById(incidentId);
+        if (!inc) {
+          return res.status(404).json({ error: 'Không tìm thấy phiếu sự cố.' });
+        }
+        res.json({
+          success: true,
+          incident: {
+            id: inc.id || incidentId,
+            status: inc.status || 'open',
+            deviceName: inc.deviceName || '',
+            room: inc.room || '',
+            lectureHall: inc.lectureHall || '',
+            acceptedBy: inc.acceptedBy || '',
+            acceptedAt: inc.acceptedAt || '',
+            responderName: inc.responderName || '',
+            resolvedAt: inc.resolvedAt || '',
+            resolutionNotes: inc.resolutionNotes || ''
+          }
+        });
+      } catch (err: any) {
+        res.status(500).json({ error: err?.message || 'Không thể kiểm tra trạng thái sự cố.' });
       }
     });
 

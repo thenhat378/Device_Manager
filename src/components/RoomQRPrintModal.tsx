@@ -56,7 +56,7 @@ export const RoomQRPrintModal: React.FC<RoomQRPrintModalProps> = ({
   devices,
   initialRoomKey
 }) => {
-  const [qrMode, setQrMode] = useState<'telegram' | 'web'>('telegram');
+  const [qrMode, setQrMode] = useState<'telegram' | 'web'>('web');
   const [gridDensity, setGridDensity] = useState<2 | 4 | 6>(4);
   const [hallFilter, setHallFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -361,6 +361,18 @@ export const RoomQRPrintModal: React.FC<RoomQRPrintModalProps> = ({
             <div className="flex bg-white p-0.5 rounded-xl border border-slate-300 shadow-2xs">
               <button
                 type="button"
+                onClick={() => setQrMode('web')}
+                className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition ${
+                  qrMode === 'web'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Globe className="h-3.5 w-3.5" />
+                <span>QR Chat Báo Hỏng Nhanh (Không cần đăng nhập)</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setQrMode('telegram')}
                 className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition ${
                   qrMode === 'telegram'
@@ -370,18 +382,6 @@ export const RoomQRPrintModal: React.FC<RoomQRPrintModalProps> = ({
               >
                 <Send className="h-3.5 w-3.5" />
                 <span>QR Telegram (@{TELEGRAM_BOT_USERNAME})</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setQrMode('web')}
-                className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition ${
-                  qrMode === 'web'
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Globe className="h-3.5 w-3.5" />
-                <span>QR Form Web → Telegram</span>
               </button>
             </div>
           </div>
@@ -581,7 +581,7 @@ export const RoomQRPrintModal: React.FC<RoomQRPrintModalProps> = ({
               <span className="text-[11px] text-slate-500">
                 {qrMode === 'telegram'
                   ? `Quét mở trực tiếp Telegram @${TELEGRAM_BOT_USERNAME}`
-                  : 'Quét mở Form Web báo hỏng tức thì → Telegram'}
+                  : 'Quét mở Chat báo hỏng ngay (Không cần đăng nhập) → Telegram'}
               </span>
             </div>
 
@@ -659,11 +659,17 @@ export const RoomQRPrintModal: React.FC<RoomQRPrintModalProps> = ({
                             {/* Instructions */}
                             <div className="text-[10px] text-slate-600 leading-snug space-y-0.5 w-full">
                               <div className="font-bold text-slate-800">
-                                Quét bằng Camera để báo hỏng qua Telegram{' '}
-                                <span className="font-mono text-sky-700">@{TELEGRAM_BOT_USERNAME}</span>
+                                {qrMode === 'telegram' ? (
+                                  <>
+                                    Quét bằng Camera để báo hỏng qua Telegram{' '}
+                                    <span className="font-mono text-sky-700">@{TELEGRAM_BOT_USERNAME}</span>
+                                  </>
+                                ) : (
+                                  'Quét bằng Camera để chat báo hỏng ngay — Không cần đăng nhập'
+                                )}
                               </div>
                               <div className="text-slate-500">
-                                Máy chiếu • Cáp HDMI/VGA • Điều hoà • Micro • Điện • Bàn ghế
+                                Máy chiếu · Cáp HDMI/VGA · Điều hoà · Micro · Điện · Bàn ghế
                               </div>
                             </div>
                           </div>
@@ -718,7 +724,7 @@ export const RoomQRPrintModal: React.FC<RoomQRPrintModalProps> = ({
         {/* Footer */}
         <div className="px-5 py-3.5 bg-white border-t border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shrink-0">
           <div className="text-xs text-slate-600">
-            Sẵn sàng in <strong className="text-slate-900">{selectedRooms.length} mã QR phòng học</strong> ({qrMode === 'telegram' ? `Telegram @${TELEGRAM_BOT_USERNAME}` : 'Form Web → Telegram'}).
+            Sẵn sàng in <strong className="text-slate-900">{selectedRooms.length} mã QR phòng học</strong> ({qrMode === 'telegram' ? `Telegram @${TELEGRAM_BOT_USERNAME}` : 'Chat báo hỏng không cần đăng nhập → Telegram'}).
           </div>
           <div className="flex items-center gap-2">
             <button

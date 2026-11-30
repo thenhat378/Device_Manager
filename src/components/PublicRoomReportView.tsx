@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import { DUELogo } from './DUELogo';
 import {
   TELEGRAM_BOT_USERNAME,
@@ -8,19 +9,26 @@ import {
   formatRoomLocation
 } from '../lib/telegramRoomQr';
 import {
-  AlertTriangle,
-  Building2,
-  CheckCircle2,
-  ExternalLink,
-  LogIn,
-  MapPin,
+  Camera,
   Send,
-  Wrench
+  ScanLine,
+  ArrowUp,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  FileImage,
+  RefreshCw,
+  User as UserIcon,
+  Wrench,
+  RotateCcw,
+  ExternalLink,
+  LogIn
 } from 'lucide-react';
 
 interface PublicRoomReportViewProps {
-  room: string;
-  lectureHall: string;
+  room?: string;
+  lectureHall?: string;
+  initialCode?: string;
   onExitToApp: () => void;
 }
 
@@ -34,88 +42,669 @@ interface RoomDeviceItem {
   status: string;
 }
 
-const QUICK_ISSUE_CHIPS = [
-  'Không kết nối được',
-  'Không lên nguồn',
-  'Mất tiếng / Hú rè',
-  'Không mát / Chảy nước',
-  'Đứt cáp HDMI / VGA'
+interface RoomSummary {
+  room: string;
+  lectureHall: string;
+  faculty: string;
+  deviceCount: number;
+}
+
+type SeverityLevel = 'low' | 'medium' | 'high' | 'urgent';
+
+interface ChatMessage {
+  id: string;
+  sender: 'bot' | 'user';
+  text: string;
+  time: string;
+  kind?: 'normal' | 'ticket_created' | 'status_accepted' | 'status_resolved' | 'error';
+  meta?: {
+    incidentId?: string;
+    deviceName?: string;
+    deviceSn?: string;
+    location?: string;
+    severityLabel?: string;
+    telegramSent?: boolean;
+    telegramError?: string;
+    technicianName?: string;
+    resolutionNotes?: string;
+  };
+}
+
+interface TrackedIncident {
+  id: string;
+  deviceName: string;
+  lastStatus: string;
+  lastAcceptedBy: string;
+}
+
+const SUPPORTED_BARCODE_FORMATS = [
+  Html5QrcodeSupportedFormats.QR_CODE,
+  Html5QrcodeSupportedFormats.CODE_128,
+  Html5QrcodeSupportedFormats.CODE_39,
+  Html5QrcodeSupportedFormats.CODE_93,
+  Html5QrcodeSupportedFormats.EAN_13,
+  Html5QrcodeSupportedFormats.EAN_8,
+  Html5QrcodeSupportedFormats.UPC_A,
+  Html5QrcodeSupportedFormats.UPC_E,
+  Html5QrcodeSupportedFormats.DATA_MATRIX,
+  Html5QrcodeSupportedFormats.ITF,
+  Html5QrcodeSupportedFormats.PDF_417,
+  Html5QrcodeSupportedFormats.AZTEC,
+  Html5QrcodeSupportedFormats.CODABAR
 ];
 
+const QUICK_FAULTS = [
+  'Không kết nối được / Mất tín hiệu',
+  'Không lên nguồn / Mất điện',
+  'Mất tiếng / Micro bị hú rè',
+  'Không mát / Chảy nước',
+  'Đứt cáp HDMI / VGA',
+  'Hư hỏng cần kiểm tra gấp'
+];
+
+const SEVERITY_OPTIONS: Array<{ value: SeverityLevel; label: string; activeClass: string }> = [
+  { value: 'low', label: 'Thấp', activeClass: 'bg-slate-800 text-white border-slate-800' },
+  { value: 'medium', label: 'Trung bình', activeClass: 'bg-amber-600 text-white border-amber-600' },
+  { value: 'high', label: 'Cao', activeClass: 'bg-orange-600 text-white border-orange-600' },
+  { value: 'urgent', label: 'Khẩn cấp', activeClass: 'bg-rose-600 text-white border-rose-600' }
+];
+
+const REPORTER_STORAGE_KEY = 'DUE_QUICK_CHAT_REPORTER_NAME';
+
+function nowTimeLabel(): string {
+  return new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+}
+
+function severityLabelText(level: SeverityLevel): string {
+  switch (level) {
+    case 'urgent':
+      return 'Khẩn cấp';
+    case 'high':
+      return 'Cao';
+    case 'low':
+      return 'Thấp';
+    default:
+      return 'Trung bình';
+  }
+}
+
+function playScanBeep() {
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(920, ctx.currentTime);
+    gain.gain.setValueAtTime(0.1, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.14);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.14);
+  } catch {
+    // Ignore audio context restriction
+  }
+}
+
+function inferDeviceFromFreeText(
+  text: string,
+  roomDevices: RoomDeviceItem[]
+): { id: string; name: string; serialNumber: string } {
+  const lower = text.toLowerCase();
+
+  for (const dev of roomDevices) {
+    if (
+      dev.name &&
+      (lower.includes(dev.name.toLowerCase()) ||
+        (dev.serialNumber && dev.serialNumber !== 'N/A' && lower.includes(dev.serialNumber.toLowerCase())))
+    ) {
+      return { id: dev.id, name: dev.name, serialNumber: dev.serialNumber || 'N/A' };
+    }
+  }
+
+  const keywordMap: Array<{ keywords: string[]; label: string }> = [
+    { keywords: ['máy chiếu', 'may chieu', 'projector', 'màn chiếu', 'man chieu'], label: 'Máy chiếu' },
+    { keywords: ['hdmi', 'dây cáp', 'day cap', 'cáp tín hiệu'], label: 'Dây cáp HDMI' },
+    { keywords: ['vga'], label: 'Dây VGA' },
+    { keywords: ['điều hoà', 'điều hòa', 'dieu hoa', 'máy lạnh', 'may lanh', 'chảy nước'], label: 'Điều hoà' },
+    { keywords: ['micro', 'mic ', 'loa', 'âm thanh', 'am thanh', 'hú rè', 'mất tiếng'], label: 'Âm thanh / Micro' },
+    { keywords: ['điện', 'bóng đèn', 'đèn', 'ổ cắm', 'quạt', 'cb ', 'mất điện'], label: 'Thiết bị điện' },
+    { keywords: ['wifi', 'wi-fi', 'mạng', 'internet', 'lan'], label: 'Mạng / Wi-Fi' },
+    { keywords: ['bàn', 'ghế', 'bảng', 'cửa'], label: 'Bàn ghế' }
+  ];
+
+  for (const rule of keywordMap) {
+    if (rule.keywords.some(kw => lower.includes(kw))) {
+      const matchedRoomDev = roomDevices.find(d =>
+        d.name.toLowerCase().includes(rule.label.toLowerCase().split(' / ')[0])
+      );
+      if (matchedRoomDev) {
+        return {
+          id: matchedRoomDev.id,
+          name: matchedRoomDev.name,
+          serialNumber: matchedRoomDev.serialNumber || 'N/A'
+        };
+      }
+      return { id: 'custom', name: rule.label, serialNumber: 'N/A' };
+    }
+  }
+
+  return { id: 'custom', name: 'Thiết bị phòng học', serialNumber: 'N/A' };
+}
+
 export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
-  room,
-  lectureHall,
+  room: initialRoom = '',
+  lectureHall: initialHall = '',
+  initialCode = '',
   onExitToApp
 }) => {
-  const [loadingDevices, setLoadingDevices] = useState(true);
+  const hasInitialContext = Boolean(initialRoom.trim() || initialCode.trim());
+
+  // Mode: 'scan' (camera/barcode scanner) vs 'chat' (active instant fault chat)
+  const [viewMode, setViewMode] = useState<'scan' | 'chat'>(hasInitialContext ? 'chat' : 'scan');
+
+  // Resolved Room & Devices Context
+  const [resolvedRoom, setResolvedRoom] = useState<string>(
+    initialRoom.trim() ? formatRoomDisplay(initialRoom) : ''
+  );
+  const [resolvedHall, setResolvedHall] = useState<string>(initialHall.trim());
+  const [resolvedFaculty, setResolvedFaculty] = useState<string>(initialHall.trim() || 'Phòng Cơ sở vật chất');
   const [roomDevices, setRoomDevices] = useState<RoomDeviceItem[]>([]);
-  const [resolvedRoom, setResolvedRoom] = useState(room);
-  const [resolvedHall, setResolvedHall] = useState(lectureHall);
-  const [resolvedFaculty, setResolvedFaculty] = useState('');
+  const [isResolving, setIsResolving] = useState<boolean>(hasInitialContext);
 
-  const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
-  const [customDeviceName, setCustomDeviceName] = useState<string>('');
-  const [severity, setSeverity] = useState<'low' | 'medium' | 'high' | 'urgent'>('low');
-  const [reporterName, setReporterName] = useState<string>('Cán Bộ Khoa / Giảng Đường');
-  const [description, setDescription] = useState<string>('');
+  // Scanner state
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [manualCode, setManualCode] = useState('');
+  const [availableRooms, setAvailableRooms] = useState<RoomSummary[]>([]);
+  const [isScanningFile, setIsScanningFile] = useState(false);
+  const scannerRef = useRef<Html5Qrcode | null>(null);
+  const scanLockRef = useRef(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const scannerElemId = 'public-quick-chat-scanner';
 
-  const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [submittedInfo, setSubmittedInfo] = useState<{
-    incidentId: string;
-    deviceName: string;
-    telegramSent: boolean;
+  // Chat state
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [chatStep, setChatStep] = useState<'pick_device' | 'describe_fault' | 'submitted'>('pick_device');
+  const [selectedDevice, setSelectedDevice] = useState<{
+    id: string;
+    name: string;
+    serialNumber: string;
   } | null>(null);
+  const [severity, setSeverity] = useState<SeverityLevel>('medium');
+  const [composerText, setComposerText] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // Optional Reporter Name (zero-friction default)
+  const [reporterName, setReporterName] = useState<string>(() => {
+    try {
+      return localStorage.getItem(REPORTER_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [isEditingReporter, setIsEditingReporter] = useState(false);
+
+  // Tracked incidents for real-time technician status updates in chat
+  const [trackedIncidents, setTrackedIncidents] = useState<TrackedIncident[]>([]);
+
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const composerInputRef = useRef<HTMLInputElement | null>(null);
+
+  const appendMessage = (msg: Omit<ChatMessage, 'id' | 'time'>) => {
+    setMessages(prev => [
+      ...prev,
+      {
+        ...msg,
+        id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        time: nowTimeLabel()
+      }
+    ]);
+  };
+
+  // Auto-scroll chat to latest message
   useEffect(() => {
-    let mounted = true;
-    const load = async () => {
-      setLoadingDevices(true);
-      try {
-        const params = new URLSearchParams({ room, hall: lectureHall });
-        const res = await fetch(`/api/public/room-devices?${params.toString()}`);
-        const data = await res.json();
-        if (mounted && res.ok && data.success) {
-          setRoomDevices(data.devices || []);
-          if (data.room) setResolvedRoom(data.room);
-          if (data.lectureHall) setResolvedHall(data.lectureHall);
-          if (data.faculty) setResolvedFaculty(data.faculty);
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, chatStep, isSubmitting]);
+
+  // Load room suggestions when in scan mode (for quick manual fallback if no camera)
+  useEffect(() => {
+    if (viewMode !== 'scan' || availableRooms.length > 0) return;
+    fetch('/api/public/rooms')
+      .then(r => r.json())
+      .then(data => {
+        if (data?.success && Array.isArray(data.rooms)) {
+          setAvailableRooms(data.rooms);
         }
+      })
+      .catch(() => {});
+  }, [viewMode, availableRooms.length]);
+
+  // Stop camera helper
+  const stopCamera = async () => {
+    if (scannerRef.current) {
+      try {
+        if (scannerRef.current.isScanning) {
+          await scannerRef.current.stop();
+        }
+        scannerRef.current.clear();
       } catch {
-        // Fallback to URL params
-      } finally {
-        if (mounted) setLoadingDevices(false);
+        // Ignore cleanup warnings
+      }
+      scannerRef.current = null;
+    }
+    setCameraActive(false);
+  };
+
+  // Start camera automatically in scan mode
+  const startCamera = async () => {
+    setCameraError(null);
+    scanLockRef.current = false;
+
+    const elem = document.getElementById(scannerElemId);
+    if (!elem) return;
+
+    try {
+      await stopCamera();
+      const html5QrCode = new Html5Qrcode(scannerElemId, {
+        formatsToSupport: SUPPORTED_BARCODE_FORMATS,
+        verbose: false,
+        experimentalFeatures: {
+          useBarCodeDetectorIfSupported: true
+        }
+      });
+      scannerRef.current = html5QrCode;
+
+      const config = {
+        fps: 25,
+        qrbox: (viewfinderWidth: number, viewfinderHeight: number) => ({
+          width: Math.min(Math.floor(viewfinderWidth * 0.86), 340),
+          height: Math.min(Math.floor(viewfinderHeight * 0.62), 210)
+        }),
+        disableFlip: false
+      };
+
+      const onDecoded = (decodedText: string) => {
+        if (scanLockRef.current) return;
+        scanLockRef.current = true;
+        playScanBeep();
+        if (navigator.vibrate) navigator.vibrate(100);
+        void stopCamera();
+        void resolveCodeAndStartChat(decodedText);
+      };
+
+      let started = false;
+      try {
+        await html5QrCode.start({ facingMode: 'environment' }, config, onDecoded, () => {});
+        started = true;
+      } catch {
+        try {
+          await html5QrCode.start({ facingMode: 'user' }, config, onDecoded, () => {});
+          started = true;
+        } catch {
+          started = false;
+        }
+      }
+
+      if (started) {
+        setCameraActive(true);
+      } else {
+        setCameraError('Không thể mở camera trên thiết bị này. Bạn có thể chọn ảnh mã QR/vạch hoặc nhập tên phòng bên dưới.');
+      }
+    } catch {
+      setCameraError('Trình duyệt chưa cấp quyền camera. Hãy cấp quyền camera, tải ảnh mã hoặc nhập nhanh tên phòng.');
+    }
+  };
+
+  // Camera lifecycle when entering/leaving scan mode
+  useEffect(() => {
+    if (viewMode !== 'scan') {
+      void stopCamera();
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      void startCamera();
+    }, 150);
+
+    return () => {
+      clearTimeout(timer);
+      void stopCamera();
+    };
+  }, [viewMode]);
+
+  // USB / Bluetooth HID barcode scanner listener when in scan mode
+  useEffect(() => {
+    if (viewMode !== 'scan') return;
+
+    let buffer = '';
+    let lastKeyAt = Date.now();
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const now = Date.now();
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') && now - lastKeyAt > 80) {
+        buffer = '';
+        return;
+      }
+      if (e.key === 'Enter') {
+        if (buffer.trim().length >= 2) {
+          e.preventDefault();
+          const code = buffer.trim();
+          buffer = '';
+          playScanBeep();
+          void stopCamera();
+          void resolveCodeAndStartChat(code);
+        }
+        buffer = '';
+        return;
+      }
+      if (['Shift', 'Control', 'Alt', 'Meta', 'Tab', 'Escape'].includes(e.key)) return;
+      if (now - lastKeyAt > 100) buffer = '';
+      lastKeyAt = now;
+      if (e.key.length === 1) buffer += e.key;
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [viewMode]);
+
+  // Initialize chat directly if opened via URL (?reportRoom=...&hall=... or ?scan=...)
+  useEffect(() => {
+    if (initialCode.trim()) {
+      void resolveCodeAndStartChat(initialCode.trim());
+    } else if (initialRoom.trim()) {
+      void loadRoomAndStartChat(initialRoom.trim(), initialHall.trim());
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Poll live status of submitted incidents so technician Telegram/Web actions appear right inside chat
+  useEffect(() => {
+    const activeTickets = trackedIncidents.filter(t => t.lastStatus !== 'resolved');
+    if (activeTickets.length === 0) return;
+
+    const pollStatuses = async () => {
+      for (const ticket of activeTickets) {
+        try {
+          const res = await fetch(`/api/public/incident-status/${encodeURIComponent(ticket.id)}`);
+          if (!res.ok) continue;
+          const data = await res.json();
+          const inc = data?.incident;
+          if (!inc) continue;
+
+          const nextStatus = inc.status || 'open';
+          const nextAcceptedBy = inc.acceptedBy || '';
+
+          if (
+            nextStatus === 'in_progress' &&
+            (ticket.lastStatus !== 'in_progress' || (nextAcceptedBy && nextAcceptedBy !== ticket.lastAcceptedBy))
+          ) {
+            setTrackedIncidents(prev =>
+              prev.map(item =>
+                item.id === ticket.id
+                  ? { ...item, lastStatus: 'in_progress', lastAcceptedBy: nextAcceptedBy }
+                  : item
+              )
+            );
+            appendMessage({
+              sender: 'bot',
+              kind: 'status_accepted',
+              text: `${nextAcceptedBy || 'Kỹ thuật viên DUE'} đã tiếp nhận xử lý sự cố ${ticket.deviceName} và đang kiểm tra sửa chữa.`,
+              meta: {
+                incidentId: ticket.id,
+                deviceName: ticket.deviceName,
+                technicianName: nextAcceptedBy || 'Kỹ thuật viên DUE'
+              }
+            });
+          } else if (nextStatus === 'resolved' && ticket.lastStatus !== 'resolved') {
+            setTrackedIncidents(prev =>
+              prev.map(item =>
+                item.id === ticket.id
+                  ? { ...item, lastStatus: 'resolved', lastAcceptedBy: nextAcceptedBy }
+                  : item
+              )
+            );
+            appendMessage({
+              sender: 'bot',
+              kind: 'status_resolved',
+              text: `Sự cố ${ticket.deviceName} đã được khắc phục hoàn tất.`,
+              meta: {
+                incidentId: ticket.id,
+                deviceName: ticket.deviceName,
+                technicianName: inc.responderName || inc.acceptedBy || 'Kỹ thuật viên DUE',
+                resolutionNotes: inc.resolutionNotes || 'Thiết bị đã hoạt động bình thường trở lại.'
+              }
+            });
+          }
+        } catch {
+          // Transient polling error — retry next cycle
+        }
       }
     };
-    load();
-    return () => {
-      mounted = false;
-    };
-  }, [room, lectureHall]);
 
-  const telegramDirectLink = buildRoomTelegramLink(
-    resolvedRoom,
-    resolvedHall,
-    TELEGRAM_BOT_USERNAME
-  );
+    const interval = setInterval(() => {
+      void pollStatuses();
+    }, 5000);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+    return () => clearInterval(interval);
+  }, [trackedIncidents]);
+
+  function startConversationForContext(params: {
+    room: string;
+    lectureHall: string;
+    faculty: string;
+    devices: RoomDeviceItem[];
+    matchedDevice?: RoomDeviceItem | null;
+  }) {
+    const cleanRoom = formatRoomDisplay(params.room);
+    setResolvedRoom(cleanRoom);
+    setResolvedHall(params.lectureHall);
+    setResolvedFaculty(params.faculty || params.lectureHall || 'Phòng Cơ sở vật chất');
+    setRoomDevices(params.devices);
+    setSeverity('medium');
+    setComposerText('');
+    setViewMode('chat');
+
+    const locationStr = formatRoomLocation(cleanRoom, params.lectureHall);
+
+    if (params.matchedDevice) {
+      const dev = params.matchedDevice;
+      setSelectedDevice({
+        id: dev.id,
+        name: dev.name,
+        serialNumber: dev.serialNumber || 'N/A'
+      });
+      setChatStep('describe_fault');
+      setMessages([
+        {
+          id: `welcome-${Date.now()}`,
+          sender: 'bot',
+          time: nowTimeLabel(),
+          text: `Đã nhận diện ${dev.name}${dev.serialNumber && dev.serialNumber !== 'N/A' ? ` (SN: ${dev.serialNumber})` : ''} tại ${locationStr}. Thiết bị đang gặp tình trạng gì? Chọn nhanh bên dưới hoặc nhắn trực tiếp vào khung chat.`
+        }
+      ]);
+      setTimeout(() => composerInputRef.current?.focus(), 120);
+      return;
+    }
+
+    setSelectedDevice(null);
+    setChatStep('pick_device');
+    const deviceHint =
+      params.devices.length > 0
+        ? `Phòng có ${params.devices.length} thiết bị đã đăng ký.`
+        : 'Bạn có thể chọn nhanh hạng mục bên dưới hoặc nhắn trực tiếp lỗi đang gặp.';
+
+    setMessages([
+      {
+        id: `welcome-${Date.now()}`,
+        sender: 'bot',
+        time: nowTimeLabel(),
+        text: `Đã nhận diện ${locationStr}. ${deviceHint} Bạn cần báo hỏng thiết bị nào?`
+      }
+    ]);
+  }
+
+  async function loadRoomAndStartChat(roomName: string, hallName: string) {
+    setIsResolving(true);
+    setViewMode('chat');
+    try {
+      const params = new URLSearchParams({ room: roomName });
+      if (hallName) params.set('hall', hallName);
+      const res = await fetch(`/api/public/room-devices?${params.toString()}`);
+      const data = await res.json();
+      if (res.ok && data.success) {
+        startConversationForContext({
+          room: data.room || roomName,
+          lectureHall: data.lectureHall || hallName,
+          faculty: data.faculty || hallName || 'Phòng Cơ sở vật chất',
+          devices: Array.isArray(data.devices) ? data.devices : []
+        });
+      } else {
+        startConversationForContext({
+          room: roomName,
+          lectureHall: hallName,
+          faculty: hallName || 'Phòng Cơ sở vật chất',
+          devices: []
+        });
+      }
+    } catch {
+      startConversationForContext({
+        room: roomName,
+        lectureHall: hallName,
+        faculty: hallName || 'Phòng Cơ sở vật chất',
+        devices: []
+      });
+    } finally {
+      setIsResolving(false);
+    }
+  }
+
+  async function resolveCodeAndStartChat(rawCode: string) {
+    const cleaned = rawCode.trim();
+    if (!cleaned) return;
+    setIsResolving(true);
+    setViewMode('chat');
+
+    try {
+      const res = await fetch(`/api/public/resolve-scan?code=${encodeURIComponent(cleaned)}`);
+      const data = await res.json();
+      if (res.ok && data.success) {
+        startConversationForContext({
+          room: data.room || cleaned,
+          lectureHall: data.lectureHall || '',
+          faculty: data.faculty || data.lectureHall || 'Phòng Cơ sở vật chất',
+          devices: Array.isArray(data.devices) ? data.devices : [],
+          matchedDevice: data.matchedDevice || null
+        });
+        // Keep URL shareable cleanly if room is known
+        if (typeof window !== 'undefined' && data.room) {
+          const urlParams = new URLSearchParams();
+          urlParams.set('reportRoom', data.room);
+          if (data.lectureHall) urlParams.set('hall', data.lectureHall);
+          window.history.replaceState({}, '', `${window.location.pathname}?${urlParams.toString()}`);
+        }
+      } else {
+        startConversationForContext({
+          room: cleaned,
+          lectureHall: '',
+          faculty: 'Phòng Cơ sở vật chất',
+          devices: []
+        });
+      }
+    } catch {
+      startConversationForContext({
+        room: cleaned,
+        lectureHall: '',
+        faculty: 'Phòng Cơ sở vật chất',
+        devices: []
+      });
+    } finally {
+      setIsResolving(false);
+    }
+  }
+
+  const handleImageFileScan = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsScanningFile(true);
+    setCameraError(null);
+    try {
+      await stopCamera();
+      const tempId = `${scannerElemId}-file`;
+      const html5QrCode = new Html5Qrcode(tempId, {
+        formatsToSupport: SUPPORTED_BARCODE_FORMATS,
+        verbose: false
+      });
+      const result = await html5QrCode.scanFileV2(file, false);
+      html5QrCode.clear();
+      if (result?.decodedText) {
+        playScanBeep();
+        await resolveCodeAndStartChat(result.decodedText);
+      } else {
+        setCameraError('Không tìm thấy mã QR hoặc mã vạch trong ảnh. Hãy thử chụp rõ nét hơn.');
+      }
+    } catch {
+      setCameraError('Không đọc được mã trong ảnh vừa chọn. Bạn có thể chụp lại hoặc nhập trực tiếp tên phòng.');
+    } finally {
+      setIsScanningFile(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleManualRoomSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setErrorMsg(null);
+    if (!manualCode.trim()) return;
+    const val = manualCode.trim();
+    setManualCode('');
+    void stopCamera();
+    void resolveCodeAndStartChat(val);
+  };
 
-    const matchedDev = roomDevices.find(d => d.id === selectedDeviceId);
-    const finalDeviceName = matchedDev ? matchedDev.name : customDeviceName.trim();
+  const handlePickDevice = (device: { id: string; name: string; serialNumber: string }) => {
+    setSelectedDevice(device);
+    setChatStep('describe_fault');
+    appendMessage({
+      sender: 'user',
+      text:
+        device.serialNumber && device.serialNumber !== 'N/A'
+          ? `${device.name} (SN: ${device.serialNumber})`
+          : device.name
+    });
+    appendMessage({
+      sender: 'bot',
+      text: `Ghi nhận thiết bị ${device.name}. Vui lòng chọn lỗi thường gặp bên dưới hoặc nhắn chi tiết tình trạng hư hỏng.`
+    });
+    setTimeout(() => composerInputRef.current?.focus(), 80);
+  };
 
-    if (!finalDeviceName) {
-      setErrorMsg('Vui lòng chọn hoặc nhập tên thiết bị gặp sự cố.');
-      return;
+  const submitIncidentReport = async (
+    targetDevice: { id: string; name: string; serialNumber: string },
+    descriptionText: string,
+    chosenSeverity: SeverityLevel
+  ) => {
+    const cleanDesc = descriptionText.trim();
+    if (!cleanDesc || isSubmitting) return;
+
+    const finalReporter = reporterName.trim() || 'Cán Bộ Khoa / Giảng Đường';
+    if (reporterName.trim()) {
+      try {
+        localStorage.setItem(REPORTER_STORAGE_KEY, reporterName.trim());
+      } catch {
+        // Ignore storage errors
+      }
     }
-    if (!description.trim()) {
-      setErrorMsg('Vui lòng nhập mô tả chi tiết sự cố.');
-      return;
-    }
 
-    setSubmitting(true);
+    appendMessage({
+      sender: 'user',
+      text: `${cleanDesc}${chosenSeverity !== 'medium' ? ` (${severityLabelText(chosenSeverity)})` : ''}`
+    });
+
+    setComposerText('');
+    setIsSubmitting(true);
+
     try {
       const res = await fetch('/api/public/room-incident', {
         method: 'POST',
@@ -123,287 +712,643 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
         body: JSON.stringify({
           room: resolvedRoom,
           lectureHall: resolvedHall,
-          faculty: matchedDev?.faculty || resolvedFaculty || resolvedHall || 'Phòng Cơ sở vật chất',
-          deviceId: matchedDev ? matchedDev.id : 'custom',
-          deviceName: finalDeviceName,
-          deviceSn: matchedDev ? matchedDev.serialNumber : 'N/A',
-          severity,
-          reporterName: reporterName.trim() || 'Cán Bộ Khoa / Giảng Đường',
-          description: description.trim()
+          faculty: resolvedFaculty,
+          deviceId: targetDevice.id,
+          deviceName: targetDevice.name,
+          deviceSn: targetDevice.serialNumber || 'N/A',
+          reporterName: finalReporter,
+          severity: chosenSeverity,
+          description: cleanDesc
         })
       });
 
       const data = await res.json();
       if (!res.ok) {
-        setErrorMsg(data.error || 'Không thể gửi báo cáo sự cố lúc này.');
-        return;
+        throw new Error(data.error || 'Không thể gửi báo cáo sự cố.');
       }
 
-      setSubmittedInfo({
-        incidentId: data.incidentId,
-        deviceName: finalDeviceName,
-        telegramSent: Boolean(data.telegramSent)
+      const locationStr = formatRoomLocation(resolvedRoom, resolvedHall);
+      const incidentId = data.incidentId || `QR-${Date.now().toString().slice(-6)}`;
+
+      appendMessage({
+        sender: 'bot',
+        kind: 'ticket_created',
+        text: data.telegramSent
+          ? `Đã tiếp nhận và gửi ngay tới tổ Kỹ thuật CSVC qua @${TELEGRAM_BOT_USERNAME}. Bạn có thể giữ màn hình này để nhận thông báo khi kỹ thuật viên tiếp nhận.`
+          : 'Đã ghi nhận báo cáo vào hệ thống Quản lý Thiết bị DUE.',
+        meta: {
+          incidentId,
+          deviceName: targetDevice.name,
+          deviceSn: targetDevice.serialNumber,
+          location: locationStr,
+          severityLabel: severityLabelText(chosenSeverity),
+          telegramSent: Boolean(data.telegramSent),
+          telegramError: data.telegramError
+        }
       });
+
+      setTrackedIncidents(prev => [
+        ...prev,
+        {
+          id: incidentId,
+          deviceName: targetDevice.name,
+          lastStatus: 'open',
+          lastAcceptedBy: ''
+        }
+      ]);
+      setChatStep('submitted');
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Lỗi kết nối máy chủ.');
+      appendMessage({
+        sender: 'bot',
+        kind: 'error',
+        text: err?.message || 'Gửi báo cáo chưa thành công. Vui lòng thử gửi lại.'
+      });
     } finally {
-      setSubmitting(false);
+      setIsSubmitting(false);
     }
   };
 
+  const handleSendComposer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = composerText.trim();
+    if (!text || isSubmitting) return;
+
+    if (chatStep === 'describe_fault' && selectedDevice) {
+      await submitIncidentReport(selectedDevice, text, severity);
+      return;
+    }
+
+    // Direct 1-message report shortcut (from pick_device or after a previous ticket)
+    const inferred = inferDeviceFromFreeText(text, roomDevices);
+    setSelectedDevice(inferred);
+    await submitIncidentReport(inferred, text, severity);
+  };
+
+  const handleReportAnotherInSameRoom = () => {
+    setSelectedDevice(null);
+    setSeverity('medium');
+    setChatStep('pick_device');
+    appendMessage({
+      sender: 'bot',
+      text: `Bạn muốn báo hỏng thêm thiết bị nào tại ${formatRoomLocation(resolvedRoom, resolvedHall)}?`
+    });
+  };
+
+  const telegramDeepLink = resolvedRoom
+    ? buildRoomTelegramLink(resolvedRoom, resolvedHall, TELEGRAM_BOT_USERNAME)
+    : `https://t.me/${TELEGRAM_BOT_USERNAME}`;
+
+  const filteredRoomSuggestions = manualCode.trim()
+    ? availableRooms
+        .filter(
+          r =>
+            r.room.toLowerCase().includes(manualCode.toLowerCase()) ||
+            r.lectureHall.toLowerCase().includes(manualCode.toLowerCase())
+        )
+        .slice(0, 6)
+    : availableRooms.slice(0, 6);
+
   return (
-    <div className="min-h-screen bg-slate-100 py-5 px-3 sm:px-6 flex flex-col items-center">
-      <div className="w-full max-w-xl space-y-4">
-        {/* Header Card */}
-        <div className="rounded-2xl bg-gradient-to-r from-blue-900 via-sky-900 to-indigo-900 text-white p-5 shadow-xl">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="bg-white p-1.5 rounded-xl shrink-0">
-                <DUELogo size="sm" />
-              </div>
-              <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider text-sky-200">
-                  Phòng Cơ Sở Vật Chất • DUE
-                </div>
-                <h1 className="text-base sm:text-lg font-black leading-tight">
-                  Báo Hỏng Nhanh Phòng Học
-                </h1>
-              </div>
+    <div className="min-h-[100dvh] bg-slate-100 flex flex-col items-center">
+      {/* Centered Single-Elevation Mobile-First App Shell */}
+      <div className="w-full max-w-2xl h-[100dvh] bg-white sm:border-x border-slate-200 flex flex-col overflow-hidden">
+        {/* Clean Minimal Header */}
+        <header className="shrink-0 bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-10 w-10 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center shrink-0 p-1">
+              <DUELogo size="sm" className="w-7 h-8" />
             </div>
+            <div className="min-w-0">
+              <h1 className="text-sm sm:text-base font-bold text-slate-900 truncate leading-tight">
+                {viewMode === 'chat' && resolvedRoom ? resolvedRoom : 'Báo hỏng thiết bị nhanh'}
+              </h1>
+              <p className="text-xs text-slate-500 truncate mt-0.5">
+                {viewMode === 'chat' && resolvedRoom
+                  ? [
+                      resolvedHall || resolvedFaculty,
+                      roomDevices.length > 0 ? `${roomDevices.length} thiết bị` : 'Không cần đăng nhập'
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : 'Quét mã vạch / QR dán tại phòng · Không cần đăng nhập'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {viewMode === 'chat' && (
+              <button
+                type="button"
+                onClick={() => setViewMode('scan')}
+                className="min-h-[40px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                title="Quét mã phòng hoặc thiết bị khác"
+              >
+                <ScanLine className="h-4 w-4 text-[#0F4C81]" />
+                <span className="hidden sm:inline">Quét mã khác</span>
+              </button>
+            )}
+
+            <a
+              href={telegramDeepLink}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[40px] px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 transition"
+              title={`Mở Telegram @${TELEGRAM_BOT_USERNAME}`}
+            >
+              <Send className="h-3.5 w-3.5 text-sky-600" />
+              <span className="hidden sm:inline">Telegram</span>
+            </a>
+
             <button
               type="button"
               onClick={onExitToApp}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold text-white transition shrink-0"
+              className="min-h-[40px] px-2.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 text-xs font-medium inline-flex items-center gap-1 transition"
+              title="Quay lại trang đăng nhập quản trị"
             >
               <LogIn className="h-3.5 w-3.5" />
-              <span>Đăng nhập</span>
+              <span className="hidden sm:inline">Đăng nhập</span>
             </button>
           </div>
+        </header>
 
-          <div className="mt-4 rounded-xl bg-white/10 border border-white/20 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="space-y-0.5">
-              <div className="flex items-center gap-1.5 text-sm font-extrabold text-white">
-                <MapPin className="h-4 w-4 text-sky-300 shrink-0" />
-                <span>{formatRoomDisplay(resolvedRoom)}</span>
-              </div>
-              {resolvedHall && (
-                <div className="flex items-center gap-1.5 text-xs text-sky-200 font-semibold">
-                  <Building2 className="h-3.5 w-3.5 shrink-0" />
-                  <span>{resolvedHall}</span>
+        {/* MODE 1: CAMERA BARCODE / QR SCANNER */}
+        {viewMode === 'scan' ? (
+          <main className="flex-1 overflow-y-auto px-4 py-5 sm:px-6 space-y-5">
+            <style>{`
+              #${scannerElemId} video {
+                object-fit: cover !important;
+                width: 100% !important;
+                height: 100% !important;
+                border-radius: 0.75rem !important;
+              }
+              #${scannerElemId} canvas { display: none !important; }
+              #${scannerElemId}__dashboard_section,
+              #${scannerElemId}__header_message,
+              #${scannerElemId}__status_span { display: none !important; }
+            `}</style>
+
+            <div className="space-y-1">
+              <h2 className="text-lg font-bold text-slate-900 tracking-tight">
+                Đưa camera vào mã vạch hoặc QR dán tại phòng
+              </h2>
+              <p className="text-sm text-slate-600">
+                Hệ thống tự nhận diện tên phòng và giảng đường để mở khung chat báo hỏng ngay lập tức.
+              </p>
+            </div>
+
+            {/* Camera Viewfinder */}
+            <div className="relative rounded-2xl overflow-hidden bg-slate-950 border border-slate-200 aspect-[4/3] sm:aspect-[16/10] flex items-center justify-center">
+              <div id={scannerElemId} className="w-full h-full" />
+              <div id={`${scannerElemId}-file`} className="hidden" />
+
+              {!cameraActive && !cameraError && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/90 text-white gap-2 p-4 text-center">
+                  <Loader2 className="h-7 w-7 animate-spin text-sky-400" />
+                  <p className="text-sm font-medium">Đang bật camera quét mã...</p>
+                </div>
+              )}
+
+              {cameraActive && (
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                  <div className="w-4/5 max-w-[300px] h-40 border-2 border-white/80 rounded-xl relative">
+                    <div className="absolute inset-x-2 top-1/2 h-0.5 bg-sky-400/90 shadow-[0_0_12px_#38bdf8]" />
+                  </div>
                 </div>
               )}
             </div>
 
-            <a
-              href={telegramDirectLink}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-xs transition shadow-sm shrink-0"
-            >
-              <Send className="h-3.5 w-3.5" />
-              <span>Báo qua @{TELEGRAM_BOT_USERNAME}</span>
-              <ExternalLink className="h-3 w-3" />
-            </a>
-          </div>
-        </div>
-
-        {/* Success Screen or Form */}
-        {submittedInfo ? (
-          <div className="rounded-2xl bg-white p-6 shadow-md border border-emerald-200 text-center space-y-4">
-            <div className="mx-auto h-14 w-14 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center">
-              <CheckCircle2 className="h-8 w-8" />
-            </div>
-            <div className="space-y-1">
-              <h2 className="text-lg font-extrabold text-slate-900">
-                Đã Gửi Báo Hỏng Thành Công!
-              </h2>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Sự cố thiết bị <strong>{submittedInfo.deviceName}</strong> tại{' '}
-                <strong>{formatRoomLocation(resolvedRoom, resolvedHall, resolvedFaculty)}</strong> đã được ghi nhận vào hệ thống DUE
-                {submittedInfo.telegramSent
-                  ? ` và chuyển tức thì tới nhóm kỹ thuật qua Telegram @${TELEGRAM_BOT_USERNAME}.`
-                  : '.'}
-              </p>
-            </div>
-            <div className="flex flex-col sm:flex-row gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setSubmittedInfo(null);
-                  setDescription('');
-                  setSelectedDeviceId('');
-                  setCustomDeviceName('');
-                }}
-                className="flex-1 py-2.5 px-4 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold transition"
-              >
-                Báo hỏng thiết bị khác tại phòng này
-              </button>
-              <a
-                href={telegramDirectLink}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex-1 py-2.5 px-4 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-bold transition inline-flex items-center justify-center gap-1.5"
-              >
-                <Send className="h-3.5 w-3.5 text-sky-600" />
-                <span>Mở Telegram Bot</span>
-              </a>
-            </div>
-          </div>
-        ) : (
-          <form
-            onSubmit={handleSubmit}
-            className="rounded-2xl bg-white p-5 sm:p-6 shadow-md border border-slate-200 space-y-4"
-          >
-            {/* Device Picker */}
-            <div className="space-y-2">
-              <label className="block text-xs font-bold text-slate-800">
-                1. Chọn thiết bị gặp sự cố tại {formatRoomDisplay(resolvedRoom)} *
-              </label>
-
-              {loadingDevices ? (
-                <div className="text-xs text-slate-400 py-2">Đang tải danh sách thiết bị phòng...</div>
-              ) : roomDevices.length > 0 ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {roomDevices.map(dev => {
-                    const active = selectedDeviceId === dev.id;
-                    return (
-                      <button
-                        key={dev.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedDeviceId(dev.id);
-                          setCustomDeviceName(dev.name);
-                        }}
-                        className={`p-3 rounded-xl border text-left transition flex items-start gap-2 ${
-                          active
-                            ? 'bg-sky-50 border-sky-500 ring-1 ring-sky-500'
-                            : 'bg-slate-50 border-slate-200 hover:border-slate-300'
-                        }`}
-                      >
-                        <Wrench className={`h-4 w-4 shrink-0 mt-0.5 ${active ? 'text-sky-600' : 'text-slate-400'}`} />
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-slate-900 truncate">{dev.name}</div>
-                          <div className="text-[10px] font-mono text-slate-500 truncate">
-                            SN: {dev.serialNumber}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : null}
-
-              <div className="pt-1">
-                <div className="text-[11px] font-semibold text-slate-500 mb-1.5">
-                  Hoặc chọn nhanh nhóm thiết bị phòng học:
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {STANDARD_ROOM_EQUIPMENT.map(item => {
-                    const active = !selectedDeviceId && customDeviceName === item;
-                    return (
-                      <button
-                        key={item}
-                        type="button"
-                        onClick={() => {
-                          setSelectedDeviceId('');
-                          setCustomDeviceName(item);
-                        }}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition ${
-                          active
-                            ? 'bg-blue-600 text-white border-blue-600'
-                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-                        }`}
-                      >
-                        {item}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <input
-                type="text"
-                value={customDeviceName}
-                onChange={e => {
-                  setSelectedDeviceId('');
-                  setCustomDeviceName(e.target.value);
-                }}
-                placeholder="Tên thiết bị cần báo hỏng..."
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-800 focus:border-sky-500 focus:outline-none"
-              />
-            </div>
-
-            {/* Severity & Reporter */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="block text-xs font-bold text-slate-800">2. Mức độ sự cố</label>
-                <select
-                  value={severity}
-                  onChange={e => setSeverity(e.target.value as any)}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-white text-slate-800 focus:border-sky-500 focus:outline-none"
-                >
-                  <option value="low">⚪ THẤP (Tạm sử dụng được)</option>
-                  <option value="medium">🟡 TRUNG BÌNH (Cần xử lý sớm)</option>
-                  <option value="high">🔴 CAO (Ảnh hưởng giảng dạy)</option>
-                  <option value="urgent">🚨 KHẨN CẤP (Ngừng lớp học)</option>
-                </select>
-              </div>
-
-              <div className="space-y-1">
-                <label className="block text-xs font-bold text-slate-800">3. Người báo cáo</label>
-                <input
-                  type="text"
-                  value={reporterName}
-                  onChange={e => setReporterName(e.target.value)}
-                  placeholder="Tên giảng viên / sinh viên..."
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-800 focus:border-sky-500 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            {/* Fault description + Quick chips */}
-            <div className="space-y-2">
-              <label className="block text-xs font-bold text-slate-800">
-                4. Mô tả chi tiết sự cố *
-              </label>
-              <div className="flex flex-wrap gap-1.5">
-                {QUICK_ISSUE_CHIPS.map(chip => (
+            {/* Camera Error + Actions */}
+            {cameraError && (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-sm text-amber-900 flex items-start gap-2.5">
+                <AlertCircle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                <div className="space-y-2 flex-1">
+                  <p>{cameraError}</p>
                   <button
-                    key={chip}
                     type="button"
-                    onClick={() => setDescription(chip)}
-                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-sky-50 hover:text-sky-800 border border-slate-200 text-[11px] font-medium text-slate-700 transition"
+                    onClick={() => void startCamera()}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-900 underline underline-offset-2"
                   >
-                    + {chip}
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Thử mở lại camera
                   </button>
-                ))}
-              </div>
-              <textarea
-                rows={3}
-                required
-                value={description}
-                onChange={e => setDescription(e.target.value)}
-                placeholder="Ví dụ: Không kết nối được, máy chiếu không lên hình, micro mất tiếng..."
-                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-xs text-slate-800 focus:border-sky-500 focus:outline-none"
-              />
-            </div>
-
-            {errorMsg && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2">
-                <AlertTriangle className="h-4 w-4 shrink-0" />
-                <span>{errorMsg}</span>
+                </div>
               </div>
             )}
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full py-3 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-extrabold uppercase tracking-wider shadow-md transition active:scale-[0.98] flex items-center justify-center gap-2"
-            >
-              <Send className="h-4 w-4" />
-              <span>{submitting ? 'Đang gửi thông báo...' : `Gửi Báo Hỏng Ngay Qua @${TELEGRAM_BOT_USERNAME}`}</span>
-            </button>
-          </form>
+            {/* Upload Barcode/QR Photo Fallback */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleImageFileScan}
+                className="hidden"
+                id="public-scan-file-input"
+              />
+              <label
+                htmlFor="public-scan-file-input"
+                className="min-h-[44px] flex-1 px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition"
+              >
+                {isScanningFile ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin text-[#0F4C81]" />
+                    <span>Đang đọc ảnh...</span>
+                  </>
+                ) : (
+                  <>
+                    <FileImage className="h-4 w-4 text-[#0F4C81]" />
+                    <span>Chọn ảnh chụp mã vạch / QR</span>
+                  </>
+                )}
+              </label>
+
+              {resolvedRoom && (
+                <button
+                  type="button"
+                  onClick={() => setViewMode('chat')}
+                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-semibold transition"
+                >
+                  Quay lại chat {resolvedRoom}
+                </button>
+              )}
+            </div>
+
+            {/* Manual Room / Barcode Entry */}
+            <div className="pt-4 border-t border-slate-200 space-y-3">
+              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                Hoặc nhập nhanh mã phòng / mã thiết bị
+              </p>
+
+              <form onSubmit={handleManualRoomSubmit} className="flex gap-2">
+                <input
+                  type="text"
+                  value={manualCode}
+                  onChange={e => setManualCode(e.target.value)}
+                  placeholder="Nhập tên phòng (VD: D105, A203) hoặc mã SN..."
+                  className="flex-1 min-h-[44px] rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F4C81] focus:outline-none focus:ring-2 focus:ring-[#0F4C81]/15"
+                />
+                <button
+                  type="submit"
+                  disabled={!manualCode.trim()}
+                  className="min-h-[44px] px-4 rounded-xl bg-[#0F4C81] hover:bg-[#0c3d68] disabled:opacity-40 text-white text-sm font-semibold transition shrink-0"
+                >
+                  Vào chat
+                </button>
+              </form>
+
+              {filteredRoomSuggestions.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+                  {filteredRoomSuggestions.map(r => (
+                    <button
+                      key={`${r.room}-${r.lectureHall}`}
+                      type="button"
+                      onClick={() => {
+                        void stopCamera();
+                        void loadRoomAndStartChat(r.room, r.lectureHall);
+                      }}
+                      className="min-h-[44px] text-left px-3 py-2 rounded-xl border border-slate-200 hover:border-[#0F4C81] hover:bg-slate-50 transition"
+                    >
+                      <div className="text-sm font-semibold text-slate-900 truncate">
+                        {formatRoomDisplay(r.room)}
+                      </div>
+                      <div className="text-xs text-slate-500 truncate">
+                        {r.lectureHall || r.faculty || `${r.deviceCount} thiết bị`}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </main>
+        ) : (
+          /* MODE 2: INSTANT CHAT STREAM */
+          <>
+            <main className="flex-1 overflow-y-auto px-4 py-4 sm:px-5 space-y-4 bg-slate-50/70">
+              {isResolving ? (
+                <div className="py-16 flex flex-col items-center justify-center text-slate-500 gap-2.5">
+                  <Loader2 className="h-6 w-6 animate-spin text-[#0F4C81]" />
+                  <p className="text-sm font-medium">Đang nhận diện thông tin phòng học...</p>
+                </div>
+              ) : (
+                <>
+                  {/* Chat Message History */}
+                  {messages.map(msg => {
+                    const isUser = msg.sender === 'user';
+                    return (
+                      <div
+                        key={msg.id}
+                        className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
+                      >
+                        <div
+                          className={`max-w-[88%] sm:max-w-[82%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                            isUser
+                              ? 'bg-[#0F4C81] text-white rounded-br-sm'
+                              : msg.kind === 'error'
+                              ? 'bg-rose-50 text-rose-900 border border-rose-200 rounded-bl-sm'
+                              : msg.kind === 'status_resolved'
+                              ? 'bg-emerald-50 text-emerald-950 border border-emerald-200 rounded-bl-sm'
+                              : msg.kind === 'status_accepted'
+                              ? 'bg-sky-50 text-slate-900 border border-sky-200 rounded-bl-sm'
+                              : 'bg-white text-slate-800 border border-slate-200 rounded-bl-sm'
+                          }`}
+                        >
+                          {msg.kind === 'ticket_created' && msg.meta && (
+                            <div className="space-y-2.5">
+                              <div className="flex items-center gap-2 font-semibold text-emerald-700">
+                                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                                <span>Đã gửi báo hỏng thành công</span>
+                              </div>
+                              <p className="text-slate-700">{msg.text}</p>
+                              <div className="pt-2 border-t border-slate-100 space-y-1 text-xs text-slate-600">
+                                <div>
+                                  <span className="text-slate-400">Thiết bị:</span>{' '}
+                                  <strong className="text-slate-900">{msg.meta.deviceName}</strong>
+                                  {msg.meta.deviceSn && msg.meta.deviceSn !== 'N/A' && (
+                                    <span className="font-mono text-slate-500"> · {msg.meta.deviceSn}</span>
+                                  )}
+                                </div>
+                                <div>
+                                  <span className="text-slate-400">Vị trí:</span>{' '}
+                                  <span className="text-slate-800">{msg.meta.location}</span>
+                                </div>
+                                <div>
+                                  <span className="text-slate-400">Mức độ:</span>{' '}
+                                  <span className="text-slate-800">{msg.meta.severityLabel}</span>
+                                  <span className="text-slate-400"> · Mã phiếu: </span>
+                                  <span className="font-mono text-slate-700">{msg.meta.incidentId?.slice(0, 10)}</span>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          {msg.kind === 'status_accepted' && msg.meta && (
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-1.5 text-xs font-semibold text-sky-800">
+                                <Wrench className="h-3.5 w-3.5" />
+                                <span>Cập nhật từ tổ Kỹ thuật</span>
+                              </div>
+                              <p>{msg.text}</p>
+                            </div>
+                          )}
+
+                          {msg.kind === 'status_resolved' && msg.meta && (
+                            <div className="space-y-1.5">
+                              <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                <span>Đã khắc phục xong</span>
+                              </div>
+                              <p>{msg.text}</p>
+                              {msg.meta.resolutionNotes && (
+                                <p className="text-xs text-emerald-900 pt-1 border-t border-emerald-200/70">
+                                  Kết quả: {msg.meta.resolutionNotes}
+                                </p>
+                              )}
+                            </div>
+                          )}
+
+                          {(!msg.kind || msg.kind === 'normal' || msg.kind === 'error') && (
+                            <p>{msg.text}</p>
+                          )}
+                        </div>
+
+                        <span className="text-[11px] text-slate-400 mt-1 px-1">{msg.time}</span>
+                      </div>
+                    );
+                  })}
+
+                  {/* Step 1 Interactive Picker inside Chat: Pick a device or type directly */}
+                  {chatStep === 'pick_device' && !isSubmitting && (
+                    <div className="space-y-3 pt-1">
+                      {roomDevices.length > 0 && (
+                        <div className="space-y-1.5">
+                          <p className="text-xs font-semibold text-slate-500 px-1">
+                            Thiết bị trong {resolvedRoom}
+                          </p>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {roomDevices.map(dev => (
+                              <button
+                                key={dev.id}
+                                type="button"
+                                onClick={() =>
+                                  handlePickDevice({
+                                    id: dev.id,
+                                    name: dev.name,
+                                    serialNumber: dev.serialNumber || 'N/A'
+                                  })
+                                }
+                                className="min-h-[48px] text-left px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 hover:border-[#0F4C81] hover:bg-sky-50/40 transition"
+                              >
+                                <div className="text-sm font-semibold text-slate-900 truncate">
+                                  {dev.name}
+                                </div>
+                                <div className="text-xs text-slate-500 font-mono truncate">
+                                  {dev.serialNumber && dev.serialNumber !== 'N/A'
+                                    ? `SN: ${dev.serialNumber}`
+                                    : 'Thiết bị phòng học'}
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="space-y-1.5">
+                        <p className="text-xs font-semibold text-slate-500 px-1">
+                          {roomDevices.length > 0 ? 'Hoặc chọn nhanh hạng mục khác' : 'Chọn nhanh thiết bị gặp sự cố'}
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {STANDARD_ROOM_EQUIPMENT.map(item => (
+                            <button
+                              key={item}
+                              type="button"
+                              onClick={() =>
+                                handlePickDevice({
+                                  id: 'custom',
+                                  name: item,
+                                  serialNumber: 'N/A'
+                                })
+                              }
+                              className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:border-[#0F4C81] hover:text-[#0F4C81] text-sm font-medium text-slate-800 transition"
+                            >
+                              {item}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Step 2 Interactive Picker inside Chat: Severity + 1-Tap Quick Faults */}
+                  {chatStep === 'describe_fault' && selectedDevice && !isSubmitting && (
+                    <div className="space-y-3 pt-1">
+                      {/* Compact Severity Selector */}
+                      <div className="flex flex-wrap items-center gap-1.5 px-0.5">
+                        <span className="text-xs font-medium text-slate-500 mr-1">Mức độ:</span>
+                        {SEVERITY_OPTIONS.map(opt => {
+                          const active = severity === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => setSeverity(opt.value)}
+                              className={`min-h-[34px] px-3 py-1 rounded-lg border text-xs font-semibold transition ${
+                                active
+                                  ? opt.activeClass
+                                  : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* 1-Tap Fault Quick Replies */}
+                      <div className="flex flex-wrap gap-2">
+                        {QUICK_FAULTS.map(fault => (
+                          <button
+                            key={fault}
+                            type="button"
+                            onClick={() => void submitIncidentReport(selectedDevice, fault, severity)}
+                            className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:border-[#0F4C81] hover:text-[#0F4C81] text-sm font-medium text-slate-800 text-left transition"
+                          >
+                            {fault}
+                          </button>
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedDevice(null);
+                          setChatStep('pick_device');
+                        }}
+                        className="text-xs font-medium text-slate-500 hover:text-slate-800 px-1 transition"
+                      >
+                        ← Chọn lại thiết bị khác
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Post-Submit Quick Follow-up Actions */}
+                  {chatStep === 'submitted' && !isSubmitting && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={handleReportAnotherInSameRoom}
+                        className="min-h-[44px] px-4 py-2 rounded-xl bg-white border border-slate-300 hover:border-[#0F4C81] text-sm font-semibold text-slate-800 inline-flex items-center gap-2 transition"
+                      >
+                        <RotateCcw className="h-4 w-4 text-[#0F4C81]" />
+                        <span>Báo thêm thiết bị khác</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('scan')}
+                        className="min-h-[44px] px-4 py-2 rounded-xl bg-white border border-slate-300 hover:border-[#0F4C81] text-sm font-semibold text-slate-800 inline-flex items-center gap-2 transition"
+                      >
+                        <Camera className="h-4 w-4 text-[#0F4C81]" />
+                        <span>Quét mã phòng khác</span>
+                      </button>
+                      <a
+                        href={telegramDeepLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-[44px] px-4 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-sm font-medium text-sky-700 inline-flex items-center gap-1.5 transition"
+                      >
+                        <span>Mở Telegram</span>
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    </div>
+                  )}
+
+                  {/* Sending indicator */}
+                  {isSubmitting && (
+                    <div className="flex items-center gap-2 text-xs text-slate-500 px-1">
+                      <Loader2 className="h-4 w-4 animate-spin text-[#0F4C81]" />
+                      <span>Đang gửi báo cáo tới bộ phận kỹ thuật...</span>
+                    </div>
+                  )}
+
+                  <div ref={chatEndRef} />
+                </>
+              )}
+            </main>
+
+            {/* Bottom Chat Composer Bar */}
+            <footer className="shrink-0 bg-white border-t border-slate-200 px-3 py-2.5 sm:px-4 space-y-2">
+              {/* Quiet inline reporter name bar (optional, zero friction) */}
+              <div className="flex items-center justify-between gap-2 text-xs text-slate-500 px-1">
+                {isEditingReporter ? (
+                  <div className="flex items-center gap-2 w-full">
+                    <UserIcon className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                    <input
+                      type="text"
+                      value={reporterName}
+                      onChange={e => setReporterName(e.target.value)}
+                      placeholder="Nhập tên giảng viên / sinh viên hoặc SĐT (tùy chọn)"
+                      autoFocus
+                      onKeyDown={e => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          setIsEditingReporter(false);
+                        }
+                      }}
+                      className="flex-1 bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1 text-xs text-slate-900 focus:border-[#0F4C81] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingReporter(false)}
+                      className="text-xs font-semibold text-[#0F4C81] px-2 py-1"
+                    >
+                      Xong
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <span className="truncate">
+                      Người báo: <strong className="text-slate-700 font-medium">{reporterName.trim() || 'Cán Bộ Khoa / Giảng Đường'}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingReporter(true)}
+                      className="text-[#0F4C81] hover:underline font-medium shrink-0"
+                    >
+                      {reporterName.trim() ? 'Sửa tên' : 'Thêm tên / SĐT'}
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {/* Message Input */}
+              <form onSubmit={handleSendComposer} className="flex items-center gap-2">
+                <input
+                  ref={composerInputRef}
+                  type="text"
+                  value={composerText}
+                  onChange={e => setComposerText(e.target.value)}
+                  disabled={isSubmitting || isResolving}
+                  placeholder={
+                    chatStep === 'describe_fault' && selectedDevice
+                      ? `Nhập tình trạng lỗi của ${selectedDevice.name}...`
+                      : 'Nhắn trực tiếp sự cố (VD: Máy chiếu không lên hình)...'
+                  }
+                  className="flex-1 min-h-[44px] rounded-xl border border-slate-300 bg-slate-50 focus:bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F4C81] focus:outline-none focus:ring-2 focus:ring-[#0F4C81]/15 transition"
+                />
+                <button
+                  type="submit"
+                  disabled={!composerText.trim() || isSubmitting || isResolving}
+                  className="min-h-[44px] min-w-[44px] rounded-xl bg-[#0F4C81] hover:bg-[#0c3d68] disabled:opacity-40 text-white flex items-center justify-center transition shrink-0"
+                  title="Gửi báo hỏng"
+                >
+                  {isSubmitting ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ArrowUp className="h-5 w-5" />
+                  )}
+                </button>
+              </form>
+            </footer>
+          </>
         )}
       </div>
     </div>
