@@ -12,6 +12,14 @@
   }
 }
 
+@layer base {
+  html,
+  body {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+}
+
 /* Elegant & Compact print styling to fit completely within 1 page of A4 */
 @media print {
   /* Ensure full background and hide non-print layout wrappers */

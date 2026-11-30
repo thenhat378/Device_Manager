@@ -1190,11 +1190,11 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
       
       {/* Sub navigation bar */}
       {currentUser?.role !== 'staff' && (
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4 bg-white p-3 sm:p-4 rounded-xl shadow-sm border border-slate-200">
-          <div className="flex flex-nowrap space-x-1.5 sm:space-x-2 overflow-x-auto w-full sm:w-auto pb-1 sm:pb-0 no-scrollbar">
+        <div className="flex flex-col xl:flex-row items-start xl:items-center justify-between gap-3 bg-white p-3 sm:p-4 rounded-xl shadow-sm border border-slate-200 w-full">
+          <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 sm:gap-2 overflow-x-auto w-full xl:w-auto pb-1 sm:pb-0 no-scrollbar min-w-0">
             <button
               onClick={() => setActiveSubTab('calendar')}
-              className={`flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold transition shrink-0 ${
+              className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold transition shrink-0 ${
                 activeSubTab === 'calendar'
                   ? 'bg-blue-600 text-white shadow-sm'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -1209,7 +1209,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
 
             <button
               onClick={() => setActiveSubTab('inspection')}
-              className={`flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold transition shrink-0 ${
+              className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold transition shrink-0 ${
                 activeSubTab === 'inspection'
                   ? 'bg-blue-600 text-white shadow-sm'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -1224,7 +1224,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
 
             <button
               onClick={() => setActiveSubTab('replacement')}
-              className={`flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold transition shrink-0 ${
+              className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold transition shrink-0 ${
                 activeSubTab === 'replacement'
                   ? 'bg-blue-600 text-white shadow-sm'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -1239,7 +1239,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
 
             <button
               onClick={() => setActiveSubTab('incidents')}
-              className={`flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold transition shrink-0 ${
+              className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold transition shrink-0 ${
                 activeSubTab === 'incidents'
                   ? 'bg-blue-600 text-white shadow-sm'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -1251,7 +1251,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
 
             <button
               onClick={() => setActiveSubTab('history')}
-              className={`flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold transition shrink-0 ${
+              className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold transition shrink-0 ${
                 activeSubTab === 'history'
                   ? 'bg-blue-600 text-white shadow-sm'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -1265,7 +1265,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
             </button>
           </div>
 
-          <div className="text-xs text-slate-500 hidden lg:block">
+          <div className="text-xs text-slate-500 hidden 2xl:block whitespace-nowrap">
             Quản lý lịch bảo trì, vật tư linh kiện và sự cố thiết bị
           </div>
         </div>

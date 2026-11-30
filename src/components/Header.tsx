@@ -144,20 +144,20 @@ export const Header: React.FC<HeaderProps> = ({
   const styles = getHeaderStyles();
 
   return (
-    <header className={`sticky top-0 z-40 transition-colors duration-200 ${styles.container}`}>
-      <div className="mx-auto max-w-7xl px-3 sm:px-6 lg:px-8">
-        <div className="flex h-14 sm:h-16 items-center justify-between gap-1 sm:gap-4">
+    <header className={`sticky top-0 z-30 w-full transition-colors duration-200 ${styles.container}`}>
+      <div className="mx-auto w-full max-w-[1600px] px-3 sm:px-5 lg:px-6">
+        <div className="flex h-14 sm:h-16 items-center justify-between gap-2 sm:gap-3">
           
           {/* Burger Menu Button (Mobile/Tablet only) and DUE Shield Logo & Brand Title */}
-          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
             {currentUser && onToggleSidebar && (
               <button
                 onClick={onToggleSidebar}
-                className={`rounded-lg p-1.5 transition mr-0.5 lg:hidden ${styles.burgerBtn}`}
+                className={`rounded-lg p-1.5 transition shrink-0 lg:hidden ${styles.burgerBtn}`}
                 title="Mở menu chức năng"
                 id="mobile-sidebar-toggle"
               >
-                <Menu className="h-5.5 w-5.5" />
+                <Menu className="h-5 w-5" />
               </button>
             )}
 
@@ -169,31 +169,31 @@ export const Header: React.FC<HeaderProps> = ({
                 <DUELogo size="md" />
               </div>
             </div>
-            <div>
-              <h1 className="text-xs sm:text-lg flex items-center gap-2 leading-tight">
-                <span className={styles.title}>Quản trị thiết bị</span>
-                <span className={`hidden xl:inline-block rounded-md px-2 py-0.5 text-[10px] uppercase tracking-wider ${styles.badge}`}>
+            <div className="min-w-0">
+              <h1 className="text-xs sm:text-base lg:text-lg flex items-center gap-2 leading-tight min-w-0">
+                <span className={`${styles.title} truncate`}>Quản trị thiết bị</span>
+                <span className={`hidden 2xl:inline-block shrink-0 rounded-md px-2 py-0.5 text-[10px] uppercase tracking-wider ${styles.badge}`}>
                   Phòng Cơ Sở Vật Chất
                 </span>
               </h1>
-              <p className={`text-[11px] hidden sm:block ${styles.subtext}`}>
+              <p className={`text-[11px] hidden sm:block truncate ${styles.subtext}`}>
                 Đơn vị quản lý: <strong className={styles.subtextHighlight}>Phòng Cơ sở vật chất</strong>
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             
             {/* Theme / Brightness Palette Switcher */}
             <div className="relative" ref={themeMenuRef}>
               <button
                 onClick={() => setIsThemeMenuOpen(!isThemeMenuOpen)}
-                className={`flex items-center gap-1.5 rounded-lg p-1.5 sm:px-2.5 sm:py-2 text-xs font-semibold transition active:scale-95 ${styles.themeBtn}`}
+                className={`flex items-center gap-1.5 rounded-lg p-1.5 sm:px-2.5 sm:py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition active:scale-95 ${styles.themeBtn}`}
                 title="Chọn tông màu sáng cho giao diện"
                 id="header-theme-switcher-btn"
               >
-                <Palette className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                <span className="hidden md:inline">Màu sáng</span>
+                <Palette className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+                <span className="hidden xl:inline">Màu sáng</span>
               </button>
 
               {/* Theme Dropdown Menu */}
@@ -249,11 +249,11 @@ export const Header: React.FC<HeaderProps> = ({
             {isInstallable && (
               <button
                 onClick={onInstallApp}
-                className="flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold text-white transition shadow-xs active:scale-95 animate-pulse"
+                className="flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition shadow-xs active:scale-95 animate-pulse"
                 title="Cài đặt ứng dụng vào màn hình chính"
               >
-                <Download className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                <span className="hidden sm:inline">Cài Đặt</span>
+                <Download className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+                <span className="hidden lg:inline">Cài Đặt</span>
               </button>
             )}
 
@@ -261,11 +261,11 @@ export const Header: React.FC<HeaderProps> = ({
             {currentUser?.role === 'admin' && (
               <button
                 onClick={onOpenQuickScan}
-                className={`flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold transition active:scale-95 ${styles.scanBtn}`}
+                className={`flex items-center gap-1.5 rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition active:scale-95 ${styles.scanBtn}`}
                 title="Mở camera điện thoại quét nhanh SN/QR mã thiết bị"
               >
-                <Camera className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                <span className="hidden sm:inline">Quét Camera</span>
+                <Camera className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+                <span className="hidden md:inline">Quét Camera</span>
               </button>
             )}
 
@@ -273,7 +273,7 @@ export const Header: React.FC<HeaderProps> = ({
             {onTriggerTestToast && (
               <button
                 onClick={onTriggerTestToast}
-                className={`relative flex items-center justify-center p-1.5 sm:p-2 rounded-lg transition ${styles.bellBtn}`}
+                className={`relative flex items-center justify-center p-1.5 sm:p-2 rounded-lg shrink-0 transition ${styles.bellBtn}`}
                 title="Thử nghiệm gửi Toast Notification cảnh báo"
               >
                 <Bell className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
@@ -289,12 +289,12 @@ export const Header: React.FC<HeaderProps> = ({
             {currentUser && onOpenChatbot && (
               <button
                 onClick={onOpenChatbot}
-                className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold text-white transition shadow-xs active:scale-95"
+                className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 px-2 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition shadow-xs active:scale-95"
                 title="Mở Trợ lý Chatbot CSVC DUE (Chát nhanh & Báo hỏng)"
                 id="header-open-chatbot-btn"
               >
-                <Bot className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-emerald-300" />
-                <span className="hidden sm:inline">Trợ Lý AI</span>
+                <Bot className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-emerald-300 shrink-0" />
+                <span className="hidden md:inline">Trợ Lý AI</span>
               </button>
             )}
 
@@ -304,12 +304,12 @@ export const Header: React.FC<HeaderProps> = ({
                 href="https://t.me/CSVC_DUE_bot"
                 target="_blank"
                 rel="noopener noreferrer"
-                className={`flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-bold transition active:scale-95 ${styles.telegramBtn}`}
+                className={`flex items-center gap-1.5 rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-xs font-bold whitespace-nowrap shrink-0 transition active:scale-95 ${styles.telegramBtn}`}
                 title="Kênh Telegram Kỹ thuật CSVC: @CSVC_DUE_bot"
                 id="header-telegram-btn"
               >
-                <Send className={`h-3.5 w-3.5 sm:h-4 sm:w-4 ${styles.telegramIcon}`} />
-                <span className="hidden xs:inline font-mono">@CSVC_DUE_bot</span>
+                <Send className={`h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 ${styles.telegramIcon}`} />
+                <span className="hidden xl:inline font-mono">@CSVC_DUE_bot</span>
               </a>
             )}
 

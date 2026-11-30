@@ -21,21 +21,22 @@ import {
   User as UserIcon,
   Wrench,
   RotateCcw,
-  ExternalLink,
-  LogIn
+  ExternalLink
 } from 'lucide-react';
 
 interface PublicRoomReportViewProps {
   room?: string;
   lectureHall?: string;
   initialCode?: string;
-  onExitToApp: () => void;
+  onExitToApp?: () => void;
 }
 
 interface RoomDeviceItem {
   id: string;
   name: string;
   serialNumber: string;
+  category?: string;
+  specs?: string;
   faculty: string;
   lectureHall: string;
   room: string;
@@ -151,7 +152,7 @@ function playScanBeep() {
 function inferDeviceFromFreeText(
   text: string,
   roomDevices: RoomDeviceItem[]
-): { id: string; name: string; serialNumber: string } {
+): { id: string; name: string; serialNumber: string; category?: string } {
   const lower = text.toLowerCase();
 
   for (const dev of roomDevices) {
@@ -160,7 +161,12 @@ function inferDeviceFromFreeText(
       (lower.includes(dev.name.toLowerCase()) ||
         (dev.serialNumber && dev.serialNumber !== 'N/A' && lower.includes(dev.serialNumber.toLowerCase())))
     ) {
-      return { id: dev.id, name: dev.name, serialNumber: dev.serialNumber || 'N/A' };
+      return {
+        id: dev.id,
+        name: dev.name,
+        serialNumber: dev.serialNumber || 'N/A',
+        category: dev.category || ''
+      };
     }
   }
 
@@ -184,21 +190,21 @@ function inferDeviceFromFreeText(
         return {
           id: matchedRoomDev.id,
           name: matchedRoomDev.name,
-          serialNumber: matchedRoomDev.serialNumber || 'N/A'
+          serialNumber: matchedRoomDev.serialNumber || 'N/A',
+          category: matchedRoomDev.category || rule.label
         };
       }
-      return { id: 'custom', name: rule.label, serialNumber: 'N/A' };
+      return { id: 'custom', name: rule.label, serialNumber: 'N/A', category: rule.label };
     }
   }
 
-  return { id: 'custom', name: 'Thiết bị phòng học', serialNumber: 'N/A' };
+  return { id: 'custom', name: 'Thiết bị phòng học', serialNumber: 'N/A', category: 'Thiết bị phòng học' };
 }
 
 export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
   room: initialRoom = '',
   lectureHall: initialHall = '',
-  initialCode = '',
-  onExitToApp
+  initialCode = ''
 }) => {
   const hasInitialContext = Boolean(initialRoom.trim() || initialCode.trim());
 
@@ -232,26 +238,22 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
     id: string;
     name: string;
     serialNumber: string;
+    category?: string;
   } | null>(null);
   const [severity, setSeverity] = useState<SeverityLevel>('medium');
   const [composerText, setComposerText] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Optional Reporter Name (zero-friction default)
-  const [reporterName, setReporterName] = useState<string>(() => {
-    try {
-      return localStorage.getItem(REPORTER_STORAGE_KEY) || '';
-    } catch {
-      return '';
-    }
-  });
-  const [isEditingReporter, setIsEditingReporter] = useState(false);
+  // Required Reporter Name — starts blank by default, mandatory on submit
+  const [reporterName, setReporterName] = useState<string>('');
+  const [reporterError, setReporterError] = useState<string | null>(null);
 
   // Tracked incidents for real-time technician status updates in chat
   const [trackedIncidents, setTrackedIncidents] = useState<TrackedIncident[]>([]);
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const composerInputRef = useRef<HTMLInputElement | null>(null);
+  const reporterInputRef = useRef<HTMLInputElement | null>(null);
 
   const appendMessage = (msg: Omit<ChatMessage, 'id' | 'time'>) => {
     setMessages(prev => [
@@ -515,7 +517,8 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
       setSelectedDevice({
         id: dev.id,
         name: dev.name,
-        serialNumber: dev.serialNumber || 'N/A'
+        serialNumber: dev.serialNumber || 'N/A',
+        category: dev.category || ''
       });
       setChatStep('describe_fault');
       setMessages([
@@ -523,7 +526,7 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
           id: `welcome-${Date.now()}`,
           sender: 'bot',
           time: nowTimeLabel(),
-          text: `Đã nhận diện ${dev.name}${dev.serialNumber && dev.serialNumber !== 'N/A' ? ` (SN: ${dev.serialNumber})` : ''} tại ${locationStr}. Thiết bị đang gặp tình trạng gì? Chọn nhanh bên dưới hoặc nhắn trực tiếp vào khung chat.`
+          text: `Đã nhận diện ${dev.name}${dev.category ? ` (${dev.category})` : ''}${dev.serialNumber && dev.serialNumber !== 'N/A' ? ` · SN: ${dev.serialNumber}` : ''} tại ${locationStr}. Vui lòng chọn lỗi bên dưới hoặc nhắn chi tiết sự cố.`
         }
       ]);
       setTimeout(() => composerInputRef.current?.focus(), 120);
@@ -663,38 +666,52 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
     void resolveCodeAndStartChat(val);
   };
 
-  const handlePickDevice = (device: { id: string; name: string; serialNumber: string }) => {
+  const handlePickDevice = (device: {
+    id: string;
+    name: string;
+    serialNumber: string;
+    category?: string;
+  }) => {
     setSelectedDevice(device);
     setChatStep('describe_fault');
+    const typeLabel =
+      device.category && device.category.toLowerCase() !== device.name.toLowerCase()
+        ? `${device.name} · Loại: ${device.category}`
+        : device.name;
     appendMessage({
       sender: 'user',
       text:
         device.serialNumber && device.serialNumber !== 'N/A'
-          ? `${device.name} (SN: ${device.serialNumber})`
-          : device.name
+          ? `${typeLabel} (SN: ${device.serialNumber})`
+          : typeLabel
     });
     appendMessage({
       sender: 'bot',
-      text: `Ghi nhận thiết bị ${device.name}. Vui lòng chọn lỗi thường gặp bên dưới hoặc nhắn chi tiết tình trạng hư hỏng.`
+      text: `Đã chọn ${typeLabel}. Vui lòng chọn lỗi thường gặp bên dưới hoặc nhập chi tiết tình trạng hư hỏng.`
     });
     setTimeout(() => composerInputRef.current?.focus(), 80);
   };
 
   const submitIncidentReport = async (
-    targetDevice: { id: string; name: string; serialNumber: string },
+    targetDevice: { id: string; name: string; serialNumber: string; category?: string },
     descriptionText: string,
     chosenSeverity: SeverityLevel
   ) => {
     const cleanDesc = descriptionText.trim();
     if (!cleanDesc || isSubmitting) return;
 
-    const finalReporter = reporterName.trim() || 'Cán Bộ Khoa / Giảng Đường';
-    if (reporterName.trim()) {
-      try {
-        localStorage.setItem(REPORTER_STORAGE_KEY, reporterName.trim());
-      } catch {
-        // Ignore storage errors
-      }
+    const finalReporter = reporterName.trim();
+    if (!finalReporter) {
+      setReporterError('Vui lòng nhập họ tên người báo cáo trước khi gửi.');
+      reporterInputRef.current?.focus();
+      return;
+    }
+    setReporterError(null);
+
+    try {
+      localStorage.setItem(REPORTER_STORAGE_KEY, finalReporter);
+    } catch {
+      // Ignore storage errors
     }
 
     appendMessage({
@@ -773,6 +790,12 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
     const text = composerText.trim();
     if (!text || isSubmitting) return;
 
+    if (!reporterName.trim()) {
+      setReporterError('Vui lòng nhập họ tên người báo cáo trước khi gửi.');
+      reporterInputRef.current?.focus();
+      return;
+    }
+
     if (chatStep === 'describe_fault' && selectedDevice) {
       await submitIncidentReport(selectedDevice, text, severity);
       return;
@@ -840,7 +863,7 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
               <button
                 type="button"
                 onClick={() => setViewMode('scan')}
-                className="min-h-[40px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                className="min-h-[40px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
                 title="Quét mã phòng hoặc thiết bị khác"
               >
                 <ScanLine className="h-4 w-4 text-[#0F4C81]" />
@@ -852,22 +875,12 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
               href={telegramDeepLink}
               target="_blank"
               rel="noopener noreferrer"
-              className="min-h-[40px] px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 transition"
+              className="min-h-[40px] px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 transition whitespace-nowrap shrink-0"
               title={`Mở Telegram @${TELEGRAM_BOT_USERNAME}`}
             >
               <Send className="h-3.5 w-3.5 text-sky-600" />
               <span className="hidden sm:inline">Telegram</span>
             </a>
-
-            <button
-              type="button"
-              onClick={onExitToApp}
-              className="min-h-[40px] px-2.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 text-xs font-medium inline-flex items-center gap-1 transition"
-              title="Quay lại trang đăng nhập quản trị"
-            >
-              <LogIn className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Đăng nhập</span>
-            </button>
           </div>
         </header>
 
@@ -1116,7 +1129,7 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
                     );
                   })}
 
-                  {/* Step 1 Interactive Picker inside Chat: Pick a device or type directly */}
+                  {/* Step 1 Interactive Picker inside Chat: Pick a device or equipment category */}
                   {chatStep === 'pick_device' && !isSubmitting && (
                     <div className="space-y-3 pt-1">
                       {roomDevices.length > 0 && (
@@ -1133,7 +1146,8 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
                                   handlePickDevice({
                                     id: dev.id,
                                     name: dev.name,
-                                    serialNumber: dev.serialNumber || 'N/A'
+                                    serialNumber: dev.serialNumber || 'N/A',
+                                    category: dev.category || ''
                                   })
                                 }
                                 className="min-h-[48px] text-left px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 hover:border-[#0F4C81] hover:bg-sky-50/40 transition"
@@ -1141,10 +1155,13 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
                                 <div className="text-sm font-semibold text-slate-900 truncate">
                                   {dev.name}
                                 </div>
-                                <div className="text-xs text-slate-500 font-mono truncate">
-                                  {dev.serialNumber && dev.serialNumber !== 'N/A'
-                                    ? `SN: ${dev.serialNumber}`
-                                    : 'Thiết bị phòng học'}
+                                <div className="text-xs text-slate-500 truncate mt-0.5">
+                                  {[
+                                    dev.category ? `Loại: ${dev.category}` : 'Thiết bị phòng học',
+                                    dev.serialNumber && dev.serialNumber !== 'N/A' ? `SN: ${dev.serialNumber}` : ''
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
                                 </div>
                               </button>
                             ))}
@@ -1154,7 +1171,7 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
 
                       <div className="space-y-1.5">
                         <p className="text-xs font-semibold text-slate-500 px-1">
-                          {roomDevices.length > 0 ? 'Hoặc chọn nhanh hạng mục khác' : 'Chọn nhanh thiết bị gặp sự cố'}
+                          {roomDevices.length > 0 ? 'Hoặc chọn nhanh loại thiết bị' : 'Chọn nhanh loại thiết bị gặp sự cố'}
                         </p>
                         <div className="flex flex-wrap gap-2">
                           {STANDARD_ROOM_EQUIPMENT.map(item => (
@@ -1165,10 +1182,11 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
                                 handlePickDevice({
                                   id: 'custom',
                                   name: item,
-                                  serialNumber: 'N/A'
+                                  serialNumber: 'N/A',
+                                  category: item
                                 })
                               }
-                              className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:border-[#0F4C81] hover:text-[#0F4C81] text-sm font-medium text-slate-800 transition"
+                              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:border-[#0F4C81] hover:text-[#0F4C81] text-sm font-medium text-slate-800 transition"
                             >
                               {item}
                             </button>
@@ -1178,9 +1196,44 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
                     </div>
                   )}
 
-                  {/* Step 2 Interactive Picker inside Chat: Severity + 1-Tap Quick Faults */}
+                  {/* Step 2 Interactive Picker inside Chat: Selected Device/Type Card + Severity + 1-Tap Quick Faults */}
                   {chatStep === 'describe_fault' && selectedDevice && !isSubmitting && (
                     <div className="space-y-3 pt-1">
+                      {/* Dynamic Selected Equipment / Category Info Card */}
+                      <div className="rounded-xl bg-white border border-slate-200 px-3.5 py-2.5 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-medium text-slate-500">
+                            Loại thiết bị đang chọn
+                          </div>
+                          <div className="text-sm font-semibold text-slate-900 truncate">
+                            {selectedDevice.name}
+                          </div>
+                          <div className="text-xs text-slate-500 truncate">
+                            {[
+                              selectedDevice.category &&
+                              selectedDevice.category.toLowerCase() !== selectedDevice.name.toLowerCase()
+                                ? `Loại: ${selectedDevice.category}`
+                                : 'Nhóm thiết bị phòng học',
+                              selectedDevice.serialNumber && selectedDevice.serialNumber !== 'N/A'
+                                ? `SN: ${selectedDevice.serialNumber}`
+                                : ''
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedDevice(null);
+                            setChatStep('pick_device');
+                          }}
+                          className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 transition"
+                        >
+                          Đổi thiết bị
+                        </button>
+                      </div>
+
                       {/* Compact Severity Selector */}
                       <div className="flex flex-wrap items-center gap-1.5 px-0.5">
                         <span className="text-xs font-medium text-slate-500 mr-1">Mức độ:</span>
@@ -1191,7 +1244,7 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
                               key={opt.value}
                               type="button"
                               onClick={() => setSeverity(opt.value)}
-                              className={`min-h-[34px] px-3 py-1 rounded-lg border text-xs font-semibold transition ${
+                              className={`min-h-[36px] px-3 py-1 rounded-lg border text-xs font-semibold transition ${
                                 active
                                   ? opt.activeClass
                                   : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
@@ -1210,23 +1263,12 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
                             key={fault}
                             type="button"
                             onClick={() => void submitIncidentReport(selectedDevice, fault, severity)}
-                            className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:border-[#0F4C81] hover:text-[#0F4C81] text-sm font-medium text-slate-800 text-left transition"
+                            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:border-[#0F4C81] hover:text-[#0F4C81] text-sm font-medium text-slate-800 text-left transition"
                           >
                             {fault}
                           </button>
                         ))}
                       </div>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedDevice(null);
-                          setChatStep('pick_device');
-                        }}
-                        className="text-xs font-medium text-slate-500 hover:text-slate-800 px-1 transition"
-                      >
-                        ← Chọn lại thiết bị khác
-                      </button>
                     </div>
                   )}
 
@@ -1276,46 +1318,35 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
 
             {/* Bottom Chat Composer Bar */}
             <footer className="shrink-0 bg-white border-t border-slate-200 px-3 py-2.5 sm:px-4 space-y-2">
-              {/* Quiet inline reporter name bar (optional, zero friction) */}
-              <div className="flex items-center justify-between gap-2 text-xs text-slate-500 px-1">
-                {isEditingReporter ? (
-                  <div className="flex items-center gap-2 w-full">
-                    <UserIcon className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+              {/* Required Reporter Name Field — Blank by Default */}
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <UserIcon className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
+                      ref={reporterInputRef}
                       type="text"
                       value={reporterName}
-                      onChange={e => setReporterName(e.target.value)}
-                      placeholder="Nhập tên giảng viên / sinh viên hoặc SĐT (tùy chọn)"
-                      autoFocus
-                      onKeyDown={e => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          setIsEditingReporter(false);
+                      onChange={e => {
+                        setReporterName(e.target.value);
+                        if (reporterError && e.target.value.trim()) {
+                          setReporterError(null);
                         }
                       }}
-                      className="flex-1 bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1 text-xs text-slate-900 focus:border-[#0F4C81] focus:outline-none"
+                      placeholder="Tên người báo cáo * (VD: Nguyễn Văn A - Giảng viên)"
+                      className={`w-full min-h-[40px] rounded-xl border pl-8 pr-3 py-1.5 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none transition ${
+                        reporterError
+                          ? 'border-rose-500 bg-rose-50/40 ring-2 ring-rose-500/20'
+                          : 'border-slate-300 bg-slate-50 focus:bg-white focus:border-[#0F4C81] focus:ring-2 focus:ring-[#0F4C81]/15'
+                      }`}
                     />
-                    <button
-                      type="button"
-                      onClick={() => setIsEditingReporter(false)}
-                      className="text-xs font-semibold text-[#0F4C81] px-2 py-1"
-                    >
-                      Xong
-                    </button>
                   </div>
-                ) : (
-                  <>
-                    <span className="truncate">
-                      Người báo: <strong className="text-slate-700 font-medium">{reporterName.trim() || 'Cán Bộ Khoa / Giảng Đường'}</strong>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setIsEditingReporter(true)}
-                      className="text-[#0F4C81] hover:underline font-medium shrink-0"
-                    >
-                      {reporterName.trim() ? 'Sửa tên' : 'Thêm tên / SĐT'}
-                    </button>
-                  </>
+                </div>
+                {reporterError && (
+                  <p className="text-xs font-medium text-rose-600 px-1 flex items-center gap-1">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span>{reporterError}</span>
+                  </p>
                 )}
               </div>
 

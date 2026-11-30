@@ -87,7 +87,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={() => setIsOpen(false)}
-            className="fixed inset-0 z-30 bg-slate-900/40 backdrop-blur-xs lg:hidden"
+            className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-xs lg:hidden"
             id="sidebar-overlay"
           />
         )}
@@ -96,12 +96,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Sidebar Navigation Panel (Clean bright light theme) */}
       <motion.aside
         id="app-sidebar"
-        className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-col border-r border-slate-200 bg-white text-slate-800 transition-transform duration-300 ease-in-out lg:static lg:w-64 lg:translate-x-0 lg:rounded-2xl lg:border lg:shadow-xs ${
+        className={`fixed inset-y-0 left-0 z-50 flex w-64 max-w-[85vw] flex-col border-r border-slate-200 bg-white text-slate-800 transition-transform duration-300 ease-in-out lg:sticky lg:top-20 lg:z-auto lg:h-[calc(100vh-6rem)] lg:w-56 xl:w-64 lg:shrink-0 lg:translate-x-0 lg:rounded-2xl lg:border lg:shadow-xs lg:overflow-hidden ${
           isOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
         {/* Sidebar Header for Mobile only / Branding reinforcement */}
-        <div className="flex h-16 items-center justify-between border-b border-slate-100 px-4 lg:px-6 shrink-0 bg-slate-50/70">
+        <div className="flex h-16 items-center justify-between border-b border-slate-100 px-4 xl:px-5 shrink-0 bg-slate-50/70">
           <div className="flex items-center gap-2">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white shadow-2xs">
               <ShieldCheck className="h-5 w-5" />

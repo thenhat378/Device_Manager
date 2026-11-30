@@ -2,12 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { User, UserRole } from '../types';
 import { INITIAL_USERS, FACULTIES } from '../data/mockData';
 import { DUELogo } from './DUELogo';
-import { Lock, Mail, ArrowRight, CheckCircle2, Phone, UserPlus, LogIn, Building2, User as UserIcon, ScanLine } from 'lucide-react';
+import { Lock, Mail, ArrowRight, CheckCircle2, Phone, UserPlus, LogIn, Building2, User as UserIcon } from 'lucide-react';
 import { getAvatarUrl } from '../utils';
 
 interface LoginFormProps {
   onLoginSuccess: (user: User) => void;
-  onOpenQuickReport?: () => void;
 }
 
 interface StoredAccount {
@@ -17,7 +16,7 @@ interface StoredAccount {
 
 const LOCAL_STORAGE_USERS_KEY = 'DUE_REGISTERED_USERS_V1';
 
-export const LoginForm: React.FC<LoginFormProps> = ({ onLoginSuccess, onOpenQuickReport }) => {
+export const LoginForm: React.FC<LoginFormProps> = ({ onLoginSuccess }) => {
   const [isRegistering, setIsRegistering] = useState(false);
   const [isForgotPassword, setIsForgotPassword] = useState(false);
   
@@ -313,40 +312,6 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onLoginSuccess, onOpenQuic
             </h2>
           </div>
         </div>
-
-        {/* Instant No-Login Barcode/QR Scan & Chat Quick Fault Report */}
-        {onOpenQuickReport && !isForgotPassword && (
-          <div className="space-y-2.5">
-            <button
-              type="button"
-              onClick={onOpenQuickReport}
-              className="w-full min-h-[54px] flex items-center justify-between gap-3 rounded-xl bg-[#0F4C81] hover:bg-[#0c3d68] px-4 py-3 text-left text-white transition active:scale-[0.99]"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="h-9 w-9 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
-                  <ScanLine className="h-5 w-5 text-white" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-sm font-bold leading-tight">
-                    Quét mã phòng · Chat báo hỏng ngay
-                  </div>
-                  <div className="text-xs text-sky-100/90 mt-0.5 truncate">
-                    Không cần đăng nhập · Quét mã vạch / QR dán tại phòng
-                  </div>
-                </div>
-              </div>
-              <ArrowRight className="h-4 w-4 text-sky-200 shrink-0" />
-            </button>
-
-            <div className="relative flex items-center py-0.5">
-              <div className="flex-grow border-t border-slate-200" />
-              <span className="shrink-0 px-3 text-[11px] font-medium text-slate-400">
-                Hoặc đăng nhập quản trị
-              </span>
-              <div className="flex-grow border-t border-slate-200" />
-            </div>
-          </div>
-        )}
 
         {/* Tab Switcher: Login vs Register */}
         {!isForgotPassword && (

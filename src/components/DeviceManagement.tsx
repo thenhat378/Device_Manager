@@ -428,36 +428,36 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
     switch (status) {
       case 'active':
         return (
-          <span className="inline-flex items-center gap-1.5 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 border border-emerald-200">
-            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+          <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 border border-emerald-200">
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
             Hoạt động tốt
           </span>
         );
       case 'maintenance_needed':
         return (
-          <span className="inline-flex items-center gap-1.5 rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 border border-amber-200">
-            <Clock className="h-3.5 w-3.5 text-amber-600" />
+          <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 border border-amber-200">
+            <Clock className="h-3.5 w-3.5 shrink-0 text-amber-600" />
             Cần bảo trì
           </span>
         );
       case 'damaged':
         return (
-          <span className="inline-flex items-center gap-1.5 rounded-md bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700 border border-rose-200">
-            <AlertTriangle className="h-3.5 w-3.5 text-rose-600" />
+          <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700 border border-rose-200">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
             Hư hỏng / Sự cố
           </span>
         );
       case 'decommissioned':
         return (
-          <span className="inline-flex items-center gap-1.5 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 border border-slate-200">
-            <XCircle className="h-3.5 w-3.5 text-slate-500" />
+          <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 border border-slate-200">
+            <XCircle className="h-3.5 w-3.5 shrink-0 text-slate-500" />
             Đã thanh lý
           </span>
         );
       case 'spare':
         return (
-          <span className="inline-flex items-center gap-1.5 rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 border border-indigo-200">
-            <Archive className="h-3.5 w-3.5 text-indigo-500" />
+          <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 border border-indigo-200">
+            <Archive className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
             Thiết bị dự phòng
           </span>
         );
@@ -465,12 +465,12 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-5 w-full min-w-0">
       
       {/* Top Banner Actions */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4 bg-white p-4 sm:p-5 rounded-xl shadow-sm border border-slate-200">
-        <div className="w-full sm:w-auto space-y-1">
-          <div className="flex items-center justify-between sm:justify-start gap-2">
+      <div className="flex flex-col gap-3.5 2xl:flex-row 2xl:items-center 2xl:justify-between bg-white p-4 sm:p-5 rounded-xl shadow-sm border border-slate-200 w-full">
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm sm:text-base font-bold text-slate-900 tracking-tight">
               Danh mục thiết bị
             </h2>
@@ -483,7 +483,7 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
+        <div className="flex flex-wrap items-center gap-2 w-full 2xl:w-auto 2xl:justify-end">
           <input
             type="file"
             ref={fileInputRef}
@@ -495,7 +495,7 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 transition shadow-xs active:scale-95"
+            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-bold text-slate-800 transition shadow-xs active:scale-95"
             title="Nhập danh sách thiết bị từ file CSV hoặc JSON"
           >
             <Upload className="h-4 w-4 text-emerald-600" />
@@ -512,14 +512,14 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
                   setSelectedDeviceIds([]);
                 }
               }}
-              className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold transition shadow-xs active:scale-95 ${
+              className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-bold transition shadow-xs active:scale-95 ${
                 selectedDeviceIds.length > 0 
                   ? "border-red-200 bg-red-50 hover:bg-red-100 text-red-700 cursor-pointer" 
                   : "border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed"
               }`}
               title={selectedDeviceIds.length > 0 ? "Xóa các thiết bị đã chọn" : "Chọn các thiết bị bên dưới để xóa hàng loạt"}
             >
-              <Trash2 className="h-4 w-4" />
+              <Trash2 className="h-4 w-4 shrink-0" />
               <span>Xóa hàng loạt {selectedDeviceIds.length > 0 ? `(${selectedDeviceIds.length})` : ''}</span>
             </button>
           )}
@@ -527,10 +527,10 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
           <div className="relative group">
             <button
               type="button"
-              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 transition shadow-xs active:scale-95"
+              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-bold text-slate-800 transition shadow-xs active:scale-95"
               title="Xuất dữ liệu thiết bị"
             >
-              <Download className="h-4 w-4 text-blue-600" />
+              <Download className="h-4 w-4 shrink-0 text-blue-600" />
               <span>Xuất File</span>
             </button>
             <div className="absolute right-0 mt-1 hidden group-hover:block bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 z-20 w-44">
@@ -552,10 +552,10 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
           {onOpenRoomQRPrint && (
             <button
               onClick={onOpenRoomQRPrint}
-              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 px-3.5 py-2 text-xs font-bold text-sky-900 transition shadow-xs active:scale-95"
+              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-bold text-sky-900 transition shadow-xs active:scale-95"
               title="Tạo & in mã QR theo Tên phòng + Giảng đường để báo hỏng nhanh qua Telegram @CSVC_DUE_bot"
             >
-              <QrCode className="h-4 w-4 text-sky-600" />
+              <QrCode className="h-4 w-4 shrink-0 text-sky-600" />
               <span>QR Phòng Học (Telegram)</span>
             </button>
           )}
@@ -563,10 +563,10 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
           {onOpenBatchQRPrint && (
             <button
               onClick={onOpenBatchQRPrint}
-              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-800 transition shadow-xs active:scale-95"
+              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-bold text-slate-800 transition shadow-xs active:scale-95"
               title="In hàng loạt mã QR theo khổ giấy A4"
             >
-              <Printer className="h-4 w-4 text-blue-600" />
+              <Printer className="h-4 w-4 shrink-0 text-blue-600" />
               <span>In Hàng Loạt QR (Khổ A4)</span>
             </button>
           )}
@@ -576,9 +576,9 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
               resetForm();
               setIsFormOpen(true);
             }}
-            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 hover:bg-blue-700 px-4 py-2.5 sm:py-2 text-xs font-bold text-white transition shadow-sm active:scale-95"
+            className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-600 hover:bg-blue-700 px-3 sm:px-3.5 py-1.5 sm:py-2 text-xs font-bold text-white transition shadow-sm active:scale-95"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-4 w-4 shrink-0" />
             Thêm Thiết Bị Mới
           </button>
         </div>
@@ -913,12 +913,12 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
       </div>
 
       {/* View Mode Selector Tabs */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 shadow-sm">
-        <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl w-full sm:w-auto">
+      <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 shadow-sm w-full">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 bg-slate-100 p-1 rounded-xl w-full md:w-auto">
           <button
             type="button"
             onClick={() => setViewMode('table')}
-            className={`flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition ${
+            className={`flex-1 md:flex-none flex items-center justify-center gap-1.5 whitespace-nowrap px-3.5 py-2 rounded-lg text-xs font-bold transition ${
               viewMode === 'table' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -927,16 +927,16 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
           <button
             type="button"
             onClick={() => setViewMode('lecture_halls')}
-            className={`flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition ${
+            className={`flex-1 md:flex-none flex items-center justify-center gap-1.5 whitespace-nowrap px-3.5 py-2 rounded-lg text-xs font-bold transition ${
               viewMode === 'lecture_halls' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Building2 className="h-4 w-4 text-emerald-600" />
+            <Building2 className="h-4 w-4 shrink-0 text-emerald-600" />
             <span>🏢 Sơ đồ & Vị trí Giảng đường</span>
           </button>
         </div>
 
-        <div className="text-xs text-slate-500 font-medium px-2">
+        <div className="text-xs text-slate-500 font-medium px-1 sm:px-2">
           Tổng số: <strong className="text-slate-900">{devices.length}</strong> thiết bị phân bố tại <strong className="text-emerald-700">{lectureHallStats.filter(s => s.total > 0).length}</strong> khu vực giảng đường
         </div>
       </div>
@@ -1020,26 +1020,26 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
       ) : (
         <>
           {/* Filter Bar */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5 sm:gap-3 bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-sm w-full">
         
         {/* Search */}
-        <div className="relative">
+        <div className="relative min-w-0">
           <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Tìm theo Tên, SN, Phòng..."
-            className="w-full rounded-xl border border-slate-200 pl-9 pr-4 py-2 text-xs focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+            className="w-full min-w-0 rounded-xl border border-slate-200 pl-9 pr-3 py-2 text-xs focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
           />
         </div>
 
         {/* Filter Lecture Hall */}
-        <div>
+        <div className="min-w-0">
           <select
             value={selectedLectureHall}
             onChange={(e) => setSelectedLectureHall(e.target.value)}
-            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-emerald-500 focus:outline-none bg-white text-slate-700 font-medium"
+            className="w-full min-w-0 rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-emerald-500 focus:outline-none bg-white text-slate-700 font-medium"
           >
             <option value="ALL">-- Tất cả Giảng đường / Khu Nhà --</option>
             {availableLectureHalls.map(hall => (
@@ -1049,11 +1049,11 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
         </div>
 
         {/* Filter Category */}
-        <div>
+        <div className="min-w-0">
           <select
             value={selectedCategory}
             onChange={(e) => setSelectedCategory(e.target.value)}
-            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-emerald-500 focus:outline-none bg-white text-slate-700"
+            className="w-full min-w-0 rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-emerald-500 focus:outline-none bg-white text-slate-700"
           >
             <option value="ALL">-- Tất cả Loại thiết bị --</option>
             {availableCategories.map(cat => (
@@ -1063,11 +1063,11 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
         </div>
 
         {/* Filter Status */}
-        <div>
+        <div className="min-w-0">
           <select
             value={selectedStatus}
             onChange={(e) => setSelectedStatus(e.target.value)}
-            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-emerald-500 focus:outline-none bg-white text-slate-700"
+            className="w-full min-w-0 rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-emerald-500 focus:outline-none bg-white text-slate-700"
           >
             <option value="ALL">-- Tất cả Trạng thái --</option>
             <option value="active">🟢 Hoạt động tốt</option>
@@ -1115,7 +1115,7 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
       )}
 
       {/* Device List: Mobile Cards (< md) & Desktop Table (>= md) */}
-      <div className="overflow-hidden rounded-xl bg-white shadow-sm border border-slate-200">
+      <div className="overflow-hidden rounded-xl bg-white shadow-sm border border-slate-200 w-full">
         
         {/* Mobile View: Cards */}
         <div className="md:hidden divide-y divide-slate-100">
@@ -1242,12 +1242,12 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
         </div>
 
         {/* Desktop View: Table (>= md) */}
-        <div className="hidden md:block overflow-x-auto">
+        <div className="hidden md:block w-full overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-slate-50 text-slate-500 text-[11px] font-semibold uppercase tracking-wider border-b border-slate-200">
                 {currentUser?.role === 'admin' && (
-                  <th className="py-3 px-4 w-10 text-center">
+                  <th className="py-2.5 px-2.5 xl:px-3 w-9 text-center">
                     <input
                       type="checkbox"
                       className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 h-4 w-4 cursor-pointer"
@@ -1270,13 +1270,13 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
                     />
                   </th>
                 )}
-                <th className="py-3 px-4">Mã SN & Tên Thiết Bị</th>
-                <th className="py-3 px-4">Vị Trí Giảng Đường</th>
-                <th className="py-3 px-4">Loại Thiết Bị</th>
-                <th className="py-3 px-4">Trạng Thái</th>
-                <th className="py-3 px-4">Bảo Hành</th>
-                <th className="py-3 px-4 text-center">In Mã QR</th>
-                <th className="py-3 px-4 text-right">Thao Tác</th>
+                <th className="py-2.5 px-2.5 xl:px-3">Mã SN & Tên Thiết Bị</th>
+                <th className="py-2.5 px-2.5 xl:px-3">Vị Trí Giảng Đường</th>
+                <th className="py-2.5 px-2.5 xl:px-3 whitespace-nowrap">Loại Thiết Bị</th>
+                <th className="py-2.5 px-2.5 xl:px-3 whitespace-nowrap">Trạng Thái</th>
+                <th className="py-2.5 px-2.5 xl:px-3 whitespace-nowrap">Bảo Hành</th>
+                <th className="py-2.5 px-2.5 xl:px-3 text-center whitespace-nowrap">In Mã QR</th>
+                <th className="py-2.5 px-2.5 xl:px-3 text-right whitespace-nowrap">Thao Tác</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
@@ -1293,7 +1293,7 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
                     
                     {/* Checkbox column */}
                     {currentUser?.role === 'admin' && (
-                      <td className="py-3.5 px-4 text-center">
+                      <td className="py-3 px-2.5 xl:px-3 text-center">
                         <input
                           type="checkbox"
                           className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 h-4 w-4 cursor-pointer"
@@ -1310,75 +1310,75 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
                     )}
                     
                     {/* Device Name & SN */}
-                    <td className="py-3.5 px-4">
-                      <div className="font-bold text-slate-900 text-sm flex items-center gap-2">
+                    <td className="py-3 px-2.5 xl:px-3 min-w-[180px] max-w-[250px]">
+                      <div className="font-bold text-slate-900 text-[13px] leading-snug truncate" title={dev.name}>
                         {dev.name}
                       </div>
                       {dev.specs && (
-                        <div className="text-[11px] text-slate-500 font-medium italic mt-0.5 max-w-[280px] truncate">
+                        <div className="text-[11px] text-slate-500 font-medium italic mt-0.5 truncate" title={dev.specs}>
                           Thông số: {dev.specs}
                         </div>
                       )}
-                      <div className="flex items-center gap-2 mt-0.5">
-                        <span className="font-mono text-[11px] font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                      <div className="flex items-center gap-1.5 mt-1 min-w-0">
+                        <span className="font-mono text-[11px] font-bold text-slate-900 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 shrink-0">
                           {dev.serialNumber}
                         </span>
-                        <span className="text-[11px] text-slate-400">Nguồn: {dev.supplier}</span>
+                        <span className="text-[11px] text-slate-400 truncate" title={dev.supplier}>Nguồn: {dev.supplier}</span>
                       </div>
                     </td>
 
                     {/* Location */}
-                    <td className="py-3.5 px-4">
-                      <div className="font-semibold text-slate-800 flex items-center gap-1">
+                    <td className="py-3 px-2.5 xl:px-3 min-w-[140px] max-w-[190px]">
+                      <div className="font-semibold text-slate-800 flex items-center gap-1 min-w-0">
                         <Building2 className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                        {dev.location.faculty}
+                        <span className="truncate" title={dev.location.faculty}>{dev.location.faculty}</span>
                       </div>
-                      <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+                      <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5 whitespace-nowrap">
                         <MapPin className="h-3 w-3 text-emerald-600 shrink-0" />
-                        {dev.location.lectureHall} - <strong className="text-emerald-700">{dev.location.room}</strong>
+                        <span className="truncate">{dev.location.lectureHall} - <strong className="text-emerald-700">{dev.location.room}</strong></span>
                       </div>
                     </td>
 
                     {/* Category */}
-                    <td className="py-3.5 px-4">
+                    <td className="py-3 px-2.5 xl:px-3 whitespace-nowrap">
                       <span className="inline-block rounded-md bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-700">
                         {dev.category}
                       </span>
                     </td>
 
                     {/* Status Badge */}
-                    <td className="py-3.5 px-4">
+                    <td className="py-3 px-2.5 xl:px-3 whitespace-nowrap">
                       {getStatusBadge(dev.status)}
                     </td>
 
                     {/* Warranty */}
-                    <td className="py-3.5 px-4 text-[11px] text-slate-500">
+                    <td className="py-3 px-2.5 xl:px-3 text-[11px] text-slate-500 whitespace-nowrap">
                       <div>Dùng: {formatDate(dev.purchaseDate)}</div>
                       <div>Hạn BH: <strong className="text-slate-700">{formatDate(dev.warrantyUntil)}</strong></div>
                     </td>
 
                     {/* QR Code Trigger Button */}
-                    <td className="py-3.5 px-4 text-center">
+                    <td className="py-3 px-2.5 xl:px-3 text-center whitespace-nowrap">
                       <button
                         onClick={() => onOpenQRGenerator(dev)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 border border-blue-200 hover:bg-blue-100 transition"
+                        className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 border border-blue-200 hover:bg-blue-100 transition"
                         title="Tạo mã QR code và in tem dán lên thiết bị"
                       >
-                        <QrCode className="h-3.5 w-3.5 text-blue-600" />
+                        <QrCode className="h-3.5 w-3.5 shrink-0 text-blue-600" />
                         Tem QR
                       </button>
                     </td>
 
                     {/* Action buttons */}
-                    <td className="py-3.5 px-4 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
+                    <td className="py-3 px-2.5 xl:px-3 text-right whitespace-nowrap">
+                      <div className="flex items-center justify-end gap-1">
                         {currentUser?.role !== 'staff' && onTransferDevice && (
                           <button
                             onClick={() => onTransferDevice(dev)}
-                            className="rounded-lg px-2 py-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition flex items-center gap-1"
+                            className="rounded-lg px-2 py-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition inline-flex items-center gap-1 whitespace-nowrap"
                             title="Điều chuyển hoặc thu hồi thiết bị này"
                           >
-                            <ArrowLeftRight className="h-3.5 w-3.5 text-emerald-600" />
+                            <ArrowLeftRight className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
                             <span>Điều chuyển</span>
                           </button>
                         )}

@@ -114,8 +114,13 @@ export default function App() {
   } | null>(() => {
     if (typeof window === 'undefined') return null;
     const params = new URLSearchParams(window.location.search);
-    const roomParam = params.get('reportRoom');
-    const scanParam = params.get('scan') || params.get('code');
+    const roomParam = params.get('reportRoom') || params.get('room') || params.get('roomName');
+    const scanParam =
+      params.get('scan') ||
+      params.get('code') ||
+      params.get('sn') ||
+      params.get('serialNumber') ||
+      params.get('deviceId');
     const quickParam = params.get('quickReport');
     if (roomParam) {
       return {
@@ -966,7 +971,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-100/70 font-sans text-slate-800 antialiased selection:bg-blue-600 selection:text-white">
+    <div className="min-h-screen w-full overflow-x-clip bg-slate-100/70 font-sans text-slate-800 antialiased selection:bg-blue-600 selection:text-white">
       
       {/* Toast Floating Container */}
       <ToastContainer
@@ -1041,10 +1046,9 @@ export default function App() {
             setCurrentUser(u);
             addToast('Đăng nhập thành công', `Xin chào ${u.name}!`, 'success');
           }}
-          onOpenQuickReport={() => setPublicReportRoom({ room: '', lectureHall: '' })}
         />
       ) : (
-        <div className="mx-auto max-w-7xl px-3 sm:px-6 lg:px-8 py-4 sm:py-6 flex flex-col lg:flex-row gap-6">
+        <div className="mx-auto w-full max-w-[1600px] px-3 sm:px-5 lg:px-6 py-4 sm:py-5 flex flex-col lg:flex-row items-start gap-4 xl:gap-6">
           
           {/* Vertical Sidebar Navigation */}
           <Sidebar
@@ -1058,7 +1062,7 @@ export default function App() {
           />
 
           {/* Main Content Area */}
-          <main className="flex-1 min-w-0">
+          <main className="flex-1 min-w-0 w-full">
             {activeTab === 'devices' && (
               <DeviceManagement
                 devices={devices}

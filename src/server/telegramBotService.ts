@@ -364,6 +364,8 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         id: string;
         name: string;
         serialNumber: string;
+        category: string;
+        specs: string;
         faculty: string;
         lectureHall: string;
         room: string;
@@ -387,6 +389,8 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
             id: docSnap.id,
             name: d.name || 'Thiết bị',
             serialNumber: d.serialNumber || 'N/A',
+            category: d.category || '',
+            specs: d.specs || '',
             faculty: d.location?.faculty || '',
             lectureHall: devHall,
             room: devRoom,
@@ -418,6 +422,8 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
             id: docSnap.id,
             name: d.name || 'Thiết bị',
             serialNumber: d.serialNumber || 'N/A',
+            category: d.category || '',
+            specs: d.specs || '',
             faculty: d.location?.faculty || '',
             lectureHall: d.location?.lectureHall || '',
             room: d.location?.room || '',
