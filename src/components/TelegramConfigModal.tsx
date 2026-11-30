@@ -13,7 +13,10 @@ import {
   Globe,
   Zap,
   Eye,
-  ShieldCheck
+  ShieldCheck,
+  Users,
+  Plus,
+  Trash2
 } from 'lucide-react';
 import { TELEGRAM_BOT_USERNAME, TELEGRAM_BOT_LINK } from '../lib/telegramRoomQr';
 
@@ -22,6 +25,13 @@ interface TelegramConfigModalProps {
   onClose: () => void;
   currentChatId: string;
   onSaved: (chatId: string) => void;
+}
+
+interface TelegramTechnician {
+  id: string;
+  name: string;
+  username?: string;
+  telegramUserId?: string;
 }
 
 interface TelegramServerStatus {
@@ -34,6 +44,8 @@ interface TelegramServerStatus {
   mode: 'webhook' | 'polling' | 'idle';
   webhookInfo?: { url?: string } | null;
   recentChats?: Array<{ id: string; name: string; type: string; username?: string }>;
+  technicians?: TelegramTechnician[];
+  discoveredTechnicians?: TelegramTechnician[];
 }
 
 export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
@@ -55,6 +67,10 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
   const [detectedChats, setDetectedChats] = useState<
     Array<{ id: string; name: string; type: string; username?: string }>
   >([]);
+  const [technicians, setTechnicians] = useState<TelegramTechnician[]>([]);
+  const [newTechName, setNewTechName] = useState('');
+  const [newTechUsername, setNewTechUsername] = useState('');
+  const [savingTechs, setSavingTechs] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{
     type: 'success' | 'error' | 'info';
     text: string;
@@ -75,12 +91,63 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
         if (Array.isArray(data.recentChats) && data.recentChats.length > 0) {
           setDetectedChats(data.recentChats);
         }
+        if (Array.isArray(data.technicians)) {
+          setTechnicians(data.technicians);
+        }
       }
     } catch {
       // Ignore transient load error
     } finally {
       setLoadingStatus(false);
     }
+  };
+
+  const persistTechnicians = async (nextList: TelegramTechnician[]) => {
+    setSavingTechs(true);
+    setStatusMessage(null);
+    try {
+      const res = await fetch('/api/telegram/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ technicians: nextList })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setTechnicians(Array.isArray(data.technicians) ? data.technicians : nextList);
+        setStatusMessage({
+          type: 'success',
+          text: 'Đã cập nhật danh sách kỹ thuật viên cho nút [👤 Phân công tiếp nhận]!'
+        });
+      } else {
+        setStatusMessage({ type: 'error', text: data.error || 'Không thể lưu danh sách kỹ thuật viên.' });
+      }
+    } catch (err: any) {
+      setStatusMessage({ type: 'error', text: `Lỗi kết nối: ${err.message}` });
+    } finally {
+      setSavingTechs(false);
+    }
+  };
+
+  const handleAddTechnician = async () => {
+    const name = newTechName.trim();
+    const username = newTechUsername.trim().replace(/^@+/, '');
+    if (!name) return;
+    const nextList: TelegramTechnician[] = [
+      ...technicians,
+      {
+        id: `tech_${Date.now()}`,
+        name,
+        username: username || undefined
+      }
+    ];
+    setNewTechName('');
+    setNewTechUsername('');
+    await persistTechnicians(nextList);
+  };
+
+  const handleRemoveTechnician = async (id: string) => {
+    const nextList = technicians.filter(t => t.id !== id);
+    await persistTechnicians(nextList);
   };
 
   useEffect(() => {
@@ -511,13 +578,13 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
                   </div>
                 </div>
 
-                {serverStatus?.tokenSource !== 'env' && (
+                {(serverStatus?.tokenSource !== 'env' || !serverStatus?.tokenValid) && (
                   <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
                     <label className="font-bold text-slate-700 flex items-center gap-1.5">
                       <ShieldCheck className="w-3.5 h-3.5 text-sky-600" />
                       <span>
                         Cập nhật Bot Token (@{botUsername}) lên máy chủ{' '}
-                        {serverStatus?.tokenConfigured ? '(đã có token, chỉ nhập nếu muốn đổi)' : '*'}:
+                        {serverStatus?.tokenValid ? '(đã có token hợp lệ, chỉ nhập nếu muốn đổi)' : '*'}:
                       </span>
                     </label>
                     <input
@@ -529,6 +596,73 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
                     />
                   </div>
                 )}
+
+                {/* Technician Roster for [👤 Phân công tiếp nhận] */}
+                <div className="p-3.5 rounded-xl bg-indigo-50/60 border border-indigo-200 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="font-bold text-indigo-950 flex items-center gap-1.5 text-xs">
+                      <Users className="w-4 h-4 text-indigo-600" />
+                      <span>Thành viên nhóm cho nút [👤 Phân công tiếp nhận]</span>
+                    </label>
+                    <span className="text-[10px] font-bold text-indigo-700 bg-white px-2 py-0.5 rounded-full border border-indigo-200">
+                      {technicians.length} KTV
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-indigo-900/80 leading-relaxed">
+                    Thêm danh sách kỹ thuật viên để hiển thị nút chọn nhanh khi bấm <b>[👤 Phân công tiếp nhận]</b> trên Telegram (thành viên trong nhóm cũng có thể nhắn <code className="bg-white px-1 rounded border border-indigo-200 font-mono">/dangky</code> để tự ghi danh).
+                  </p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                    <input
+                      type="text"
+                      value={newTechName}
+                      onChange={e => setNewTechName(e.target.value)}
+                      placeholder="Họ tên KTV (VD: Nguyễn Văn A)"
+                      className="sm:col-span-5 px-3 py-1.5 text-xs rounded-lg border border-indigo-200 bg-white focus:outline-none focus:border-indigo-500"
+                    />
+                    <input
+                      type="text"
+                      value={newTechUsername}
+                      onChange={e => setNewTechUsername(e.target.value)}
+                      placeholder="@username Telegram (để tag)"
+                      className="sm:col-span-5 px-3 py-1.5 text-xs rounded-lg border border-indigo-200 bg-white font-mono focus:outline-none focus:border-indigo-500"
+                    />
+                    <button
+                      type="button"
+                      disabled={savingTechs || !newTechName.trim()}
+                      onClick={handleAddTechnician}
+                      className="sm:col-span-2 inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white font-bold text-xs transition"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Thêm
+                    </button>
+                  </div>
+
+                  {technicians.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {technicians.map(tech => (
+                        <span
+                          key={tech.id}
+                          className="inline-flex items-center gap-1.5 bg-white border border-indigo-200 text-slate-800 px-2.5 py-1 rounded-lg text-[11px] font-semibold shadow-2xs"
+                        >
+                          <span>👨‍🔧 {tech.name}</span>
+                          {tech.username && (
+                            <span className="text-[10px] font-mono text-sky-700">@{tech.username}</span>
+                          )}
+                          <button
+                            type="button"
+                            disabled={savingTechs}
+                            onClick={() => handleRemoveTechnician(tech.id)}
+                            className="text-slate-400 hover:text-rose-600 transition"
+                            title="Xóa khỏi danh sách phân công"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </>
           ) : (
@@ -536,7 +670,7 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
             <div className="space-y-4">
               <div className="rounded-xl bg-slate-900 text-slate-100 p-4 border border-slate-800 space-y-2">
                 <div className="text-[11px] font-bold text-rose-400 uppercase tracking-wider">
-                  1. Khi có báo cáo sự cố mới (Kèm 2 nút bấm tương tác)
+                  1. Khi có báo cáo sự cố mới (Kèm nút Tiếp nhận, Khắc phục &amp; Phân công)
                 </div>
                 <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-200 bg-slate-950/70 p-3 rounded-lg border border-slate-800">
 {`🚨 BÁO CÁO SỰ CỐ THIẾT BỊ MỚI 🚨
@@ -559,6 +693,9 @@ Không kết nối được
                   <div className="text-center py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-sky-300 font-bold text-[11px]">
                     [🎉 Đã Khắc Phục Xong]
                   </div>
+                </div>
+                <div className="text-center py-1.5 rounded-lg bg-slate-800 border border-indigo-500/40 text-indigo-300 font-bold text-[11px]">
+                  [👤 Phân công tiếp nhận]
                 </div>
               </div>
 
