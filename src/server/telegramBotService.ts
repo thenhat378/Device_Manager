@@ -2324,6 +2324,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       try {
         const room = sanitizePlainText(req.query.room, 80);
         const hall = sanitizePlainText(req.query.hall, 80);
+        const facultyParam = sanitizePlainText(req.query.faculty || req.query.unit, 150);
         const typeParam = sanitizePlainText(req.query.type || req.query.roomType, 24);
         if (!room) {
           return res.status(400).json({ error: 'Thiếu thông tin phòng' });
@@ -2331,7 +2332,12 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         const roomDevices = await fetchDevicesInRoom(room, hall);
         const resolvedRoom = roomDevices[0]?.room || formatRoomDisplay(room);
         const resolvedHall = hall || roomDevices[0]?.lectureHall || '';
-        const resolvedFaculty = roomDevices[0]?.faculty || resolvedHall || 'Phòng Cơ sở vật chất';
+        const resolvedFaculty =
+          facultyParam ||
+          roomDevices[0]?.faculty ||
+          (typeParam.toLowerCase() === 'dept' || typeParam.toLowerCase() === 'department'
+            ? resolvedRoom
+            : resolvedHall || 'Phòng Cơ sở vật chất');
         const roomType = detectRoomLocationKind({
           room: resolvedRoom,
           lectureHall: resolvedHall,
@@ -2365,7 +2371,12 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
           const roomDevices = await fetchDevicesInRoom(parsed.value, parsed.lectureHall);
           const resolvedRoom = roomDevices[0]?.room || formatRoomDisplay(parsed.value);
           const resolvedHall = parsed.lectureHall || roomDevices[0]?.lectureHall || '';
-          const resolvedFaculty = roomDevices[0]?.faculty || resolvedHall || 'Phòng Cơ sở vật chất';
+          const resolvedFaculty =
+            parsed.faculty ||
+            roomDevices[0]?.faculty ||
+            (parsed.roomType === 'department'
+              ? resolvedRoom
+              : resolvedHall || 'Phòng Cơ sở vật chất');
           const roomType = detectRoomLocationKind({
             room: resolvedRoom,
             lectureHall: resolvedHall,

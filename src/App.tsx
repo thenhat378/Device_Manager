@@ -138,12 +138,14 @@ export default function App() {
   const [publicReportRoom, setPublicReportRoom] = useState<{
     room: string;
     lectureHall: string;
+    faculty?: string;
     roomType?: 'classroom' | 'department';
     initialCode?: string;
   } | null>(() => {
     if (typeof window === 'undefined') return null;
     const params = new URLSearchParams(window.location.search);
     const roomParam = params.get('reportRoom') || params.get('room') || params.get('roomName');
+    const facultyParam = (params.get('faculty') || params.get('unit') || '').trim();
     const scanParam =
       params.get('scan') ||
       params.get('code') ||
@@ -162,6 +164,7 @@ export default function App() {
       return {
         room: roomParam.trim(),
         lectureHall: (params.get('hall') || params.get('lectureHall') || '').trim(),
+        faculty: facultyParam || undefined,
         roomType
       };
     }
@@ -169,12 +172,13 @@ export default function App() {
       return {
         room: '',
         lectureHall: '',
+        faculty: facultyParam || undefined,
         roomType,
         initialCode: scanParam.trim()
       };
     }
     if (quickParam === '1' || quickParam === 'true') {
-      return { room: '', lectureHall: '', roomType };
+      return { room: '', lectureHall: '', faculty: facultyParam || undefined, roomType };
     }
     return null;
   });
@@ -1461,6 +1465,7 @@ export default function App() {
       <PublicRoomReportView
         room={publicReportRoom.room}
         lectureHall={publicReportRoom.lectureHall}
+        faculty={publicReportRoom.faculty}
         roomType={publicReportRoom.roomType}
         initialCode={publicReportRoom.initialCode}
         onExitToApp={() => {
@@ -1742,11 +1747,12 @@ export default function App() {
         devices={devices}
       />
 
-      {/* Classroom QR Code Batch Printer Modal (Telegram Quick Incident Report) */}
+      {/* Classroom & Department QR Code Batch Printer Modal */}
       <RoomQRPrintModal
         isOpen={isRoomQRPrintOpen}
         onClose={() => setIsRoomQRPrintOpen(false)}
         devices={devices}
+        units={units}
         faculties={facultyOptions}
       />
 

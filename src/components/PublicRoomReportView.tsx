@@ -36,6 +36,7 @@ import {
 interface PublicRoomReportViewProps {
   room?: string;
   lectureHall?: string;
+  faculty?: string;
   roomType?: RoomLocationKind;
   initialCode?: string;
   onExitToApp?: () => void;
@@ -160,12 +161,20 @@ function readRoomTypeFromUrl(): RoomLocationKind | undefined {
   return undefined;
 }
 
+function readFacultyFromUrl(): string {
+  if (typeof window === 'undefined') return '';
+  const params = new URLSearchParams(window.location.search);
+  return (params.get('faculty') || params.get('unit') || '').trim();
+}
+
 export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
   room: initialRoom = '',
   lectureHall: initialHall = '',
+  faculty: initialFacultyProp = '',
   roomType: initialRoomType,
   initialCode = ''
 }) => {
+  const initialFaculty = initialFacultyProp.trim() || readFacultyFromUrl();
   const hasInitialContext = Boolean(initialRoom.trim() || initialCode.trim());
 
   // Mode: 'scan' (camera/barcode scanner) vs 'chat' (active instant room report)
@@ -176,11 +185,14 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
     initialRoom.trim() ? formatRoomDisplay(initialRoom) : ''
   );
   const [resolvedHall, setResolvedHall] = useState<string>(initialHall.trim());
-  const [resolvedFaculty, setResolvedFaculty] = useState<string>(initialHall.trim() || 'Phòng Cơ sở vật chất');
+  const [resolvedFaculty, setResolvedFaculty] = useState<string>(
+    initialFaculty || initialHall.trim() || 'Phòng Cơ sở vật chất'
+  );
   const [locationKind, setLocationKind] = useState<RoomLocationKind>(() =>
     detectRoomLocationKind({
       room: initialRoom,
       lectureHall: initialHall,
+      faculty: initialFaculty,
       roomType: initialRoomType || readRoomTypeFromUrl()
     })
   );
@@ -383,7 +395,7 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [viewMode]);
 
-  // Initialize chat directly if opened via URL (?reportRoom=...&hall=...&type=dept or ?scan=...)
+  // Initialize chat directly if opened via URL (?reportRoom=...&hall=...&faculty=...&type=dept or ?scan=...)
   useEffect(() => {
     if (initialCode.trim()) {
       void resolveCodeAndStartChat(initialCode.trim());
@@ -391,7 +403,8 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
       void loadRoomAndStartChat(
         initialRoom.trim(),
         initialHall.trim(),
-        initialRoomType || readRoomTypeFromUrl()
+        initialRoomType || readRoomTypeFromUrl(),
+        initialFaculty
       );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -515,13 +528,16 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
   async function loadRoomAndStartChat(
     roomName: string,
     hallName: string,
-    roomTypeOverride?: RoomLocationKind
+    roomTypeOverride?: RoomLocationKind,
+    facultyOverride?: string
   ) {
     setIsResolving(true);
     setViewMode('chat');
+    const cleanFacultyOverride = (facultyOverride || '').trim();
     try {
       const params = new URLSearchParams({ room: roomName });
       if (hallName) params.set('hall', hallName);
+      if (cleanFacultyOverride) params.set('faculty', cleanFacultyOverride);
       if (roomTypeOverride) params.set('type', roomTypeOverride === 'department' ? 'dept' : 'classroom');
       const res = await fetch(`/api/public/room-devices?${params.toString()}`);
       const data = await res.json();
@@ -529,7 +545,7 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
         startConversationForContext({
           room: data.room || roomName,
           lectureHall: data.lectureHall || hallName,
-          faculty: data.faculty || hallName || 'Phòng Cơ sở vật chất',
+          faculty: cleanFacultyOverride || data.faculty || hallName || 'Phòng Cơ sở vật chất',
           roomType: roomTypeOverride || data.roomType,
           devices: Array.isArray(data.devices) ? data.devices : []
         });
@@ -537,7 +553,7 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
         startConversationForContext({
           room: roomName,
           lectureHall: hallName,
-          faculty: hallName || 'Phòng Cơ sở vật chất',
+          faculty: cleanFacultyOverride || hallName || 'Phòng Cơ sở vật chất',
           roomType: roomTypeOverride,
           devices: []
         });
@@ -546,7 +562,7 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
       startConversationForContext({
         room: roomName,
         lectureHall: hallName,
-        faculty: hallName || 'Phòng Cơ sở vật chất',
+        faculty: cleanFacultyOverride || hallName || 'Phòng Cơ sở vật chất',
         roomType: roomTypeOverride,
         devices: []
       });
@@ -571,20 +587,22 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
           faculty: data.faculty || '',
           roomType: data.roomType
         });
+        const finalFaculty = data.faculty || data.lectureHall || 'Phòng Cơ sở vật chất';
         startConversationForContext({
           room: data.room || cleaned,
           lectureHall: data.lectureHall || '',
-          faculty: data.faculty || data.lectureHall || 'Phòng Cơ sở vật chất',
+          faculty: finalFaculty,
           roomType: resolvedKind,
           devices: Array.isArray(data.devices) ? data.devices : [],
           matchedDevice: data.matchedDevice || null
         });
-        // Keep URL shareable cleanly if room is known
+        // Keep URL shareable cleanly with all 3 location fields
         if (typeof window !== 'undefined' && data.room) {
           const urlParams = new URLSearchParams();
           urlParams.set('reportRoom', data.room);
           if (data.lectureHall) urlParams.set('hall', data.lectureHall);
-          if (resolvedKind === 'department') urlParams.set('type', 'dept');
+          if (finalFaculty) urlParams.set('faculty', finalFaculty);
+          urlParams.set('type', resolvedKind === 'department' ? 'dept' : 'classroom');
           window.history.replaceState({}, '', `${window.location.pathname}?${urlParams.toString()}`);
         }
       } else {
@@ -977,7 +995,8 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
                             room: r.room,
                             lectureHall: r.lectureHall,
                             faculty: r.faculty
-                          })
+                          }),
+                          r.faculty
                         );
                       }}
                       className="min-h-[44px] text-left px-3 py-2 rounded-xl border border-slate-200 hover:border-[#0F4C81] hover:bg-slate-50 transition"
@@ -1005,42 +1024,67 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
             ) : (
               <>
                 {/* Identified Classroom / Department Location Banner */}
-                <div className="rounded-2xl bg-white border border-slate-200 p-4 shadow-2xs space-y-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <div className="h-9 w-9 rounded-xl bg-sky-50 border border-sky-200 text-[#0F4C81] flex items-center justify-center shrink-0">
-                        {locationKind === 'department' ? (
-                          <Building2 className="h-4 w-4" />
-                        ) : (
-                          <MapPin className="h-4 w-4" />
-                        )}
+                <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
+                  <div className="flex items-start gap-3">
+                    <div
+                      className={`h-9 w-9 rounded-xl border flex items-center justify-center shrink-0 ${
+                        locationKind === 'department'
+                          ? 'bg-emerald-50 border-emerald-200 text-[#065F46]'
+                          : 'bg-sky-50 border-sky-200 text-[#0F4C81]'
+                      }`}
+                    >
+                      {locationKind === 'department' ? (
+                        <Building2 className="h-4 w-4" />
+                      ) : (
+                        <MapPin className="h-4 w-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p
+                        className={`text-xs font-semibold ${
+                          locationKind === 'department' ? 'text-[#065F46]' : 'text-[#0F4C81]'
+                        }`}
+                      >
+                        {locationKind === 'department'
+                          ? 'Phòng ban / Đơn vị đã nhận diện từ mã QR'
+                          : 'Phòng học / Giảng đường đã nhận diện từ mã QR'}
+                      </p>
+                      <p className="text-base font-bold text-slate-900 leading-snug">
+                        {resolvedRoom || 'Chưa rõ phòng'}
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 pt-1 text-xs text-slate-600">
+                        <div className="truncate">
+                          <span className="text-slate-400">Khu vực: </span>
+                          <span className="font-semibold text-slate-800">
+                            {resolvedHall ||
+                              (locationKind === 'department'
+                                ? 'Khối Phòng ban / Hiệu bộ'
+                                : 'Khu Giảng đường')}
+                          </span>
+                        </div>
+                        <div className="truncate">
+                          <span className="text-slate-400">Đơn vị quản lý: </span>
+                          <span className="font-semibold text-slate-800">
+                            {resolvedFaculty || 'Phòng Cơ sở vật chất'}
+                          </span>
+                        </div>
                       </div>
-                      <div className="min-w-0">
-                        <p className="text-[11px] font-semibold uppercase tracking-wider text-sky-700">
-                          {locationKind === 'department'
-                            ? 'Vị trí đã được định danh theo phòng ban'
-                            : 'Vị trí đã được định danh theo phòng'}
+                      {roomDevices.length > 0 && (
+                        <p className="text-xs text-slate-500 tabular-nums pt-0.5">
+                          Có {roomDevices.length} thiết bị đã gắn mã tại vị trí này
                         </p>
-                        <p className="text-base font-bold text-slate-900 truncate mt-0.5">
-                          {formatRoomLocation(resolvedRoom, resolvedHall, resolvedFaculty)}
-                        </p>
-                        {roomDevices.length > 0 && (
-                          <p className="text-xs text-slate-500 mt-0.5">
-                            Có {roomDevices.length} thiết bị đã gắn mã trên hệ thống
-                          </p>
-                        )}
-                      </div>
+                      )}
                     </div>
                   </div>
 
                   {/* Quick Switch: Phòng học / Phòng ban */}
                   <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-slate-100">
-                    <span className="text-[11px] font-medium text-slate-500">Nhóm danh mục:</span>
+                    <span className="text-xs font-medium text-slate-500">Loại vị trí:</span>
                     <div className="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200">
                       <button
                         type="button"
                         onClick={() => handleSwitchLocationKind('classroom')}
-                        className={`px-2.5 py-1 rounded-md text-xs font-semibold inline-flex items-center gap-1 transition ${
+                        className={`px-2.5 py-1 rounded-md text-xs font-semibold inline-flex items-center gap-1 transition whitespace-nowrap ${
                           locationKind === 'classroom'
                             ? 'bg-white text-[#0F4C81] shadow-2xs'
                             : 'text-slate-600 hover:text-slate-900'
@@ -1052,9 +1096,9 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleSwitchLocationKind('department')}
-                        className={`px-2.5 py-1 rounded-md text-xs font-semibold inline-flex items-center gap-1 transition ${
+                        className={`px-2.5 py-1 rounded-md text-xs font-semibold inline-flex items-center gap-1 transition whitespace-nowrap ${
                           locationKind === 'department'
-                            ? 'bg-white text-[#0F4C81] shadow-2xs'
+                            ? 'bg-white text-[#065F46] shadow-2xs'
                             : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >

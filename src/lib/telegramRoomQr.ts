@@ -255,7 +255,8 @@ export function buildRoomWebReportLink(
   origin: string,
   room: string,
   lectureHall: string,
-  roomType?: RoomLocationKind
+  roomType?: RoomLocationKind,
+  faculty?: string
 ): string {
   const cleanOrigin = (origin || '').replace(/\/+$/, '');
   const params = new URLSearchParams();
@@ -263,8 +264,13 @@ export function buildRoomWebReportLink(
   if (lectureHall && lectureHall.trim()) {
     params.set('hall', lectureHall.trim());
   }
+  if (faculty && faculty.trim()) {
+    params.set('faculty', faculty.trim());
+  }
   if (roomType === 'department') {
     params.set('type', 'dept');
+  } else if (roomType === 'classroom') {
+    params.set('type', 'classroom');
   }
   return `${cleanOrigin}/?${params.toString()}`;
 }
@@ -273,6 +279,7 @@ export interface ParsedQrResult {
   type: 'device' | 'room';
   value: string;
   lectureHall?: string;
+  faculty?: string;
   roomType?: RoomLocationKind;
 }
 
@@ -312,11 +319,15 @@ export function parseScannedQrPayload(rawValue: string): ParsedQrResult {
         url.searchParams.get('hall') ||
         url.searchParams.get('lectureHall') ||
         undefined;
+      const facultyParam =
+        url.searchParams.get('faculty') ||
+        url.searchParams.get('unit') ||
+        undefined;
       const typeParam = (url.searchParams.get('type') || url.searchParams.get('roomType') || '').toLowerCase();
       const parsedRoomType: RoomLocationKind | undefined =
-        typeParam === 'dept' || typeParam === 'department'
+        typeParam === 'dept' || typeParam === 'department' || typeParam === 'phongban'
           ? 'department'
-          : typeParam === 'classroom'
+          : typeParam === 'classroom' || typeParam === 'room' || typeParam === 'phonghoc'
           ? 'classroom'
           : undefined;
       if (roomParam) {
@@ -324,6 +335,7 @@ export function parseScannedQrPayload(rawValue: string): ParsedQrResult {
           type: 'room',
           value: roomParam,
           lectureHall: hallParam,
+          faculty: facultyParam,
           ...(parsedRoomType ? { roomType: parsedRoomType } : {})
         };
       }
@@ -343,7 +355,16 @@ export function parseScannedQrPayload(rawValue: string): ParsedQrResult {
         return {
           type: 'room',
           value: String(parsed.room),
-          lectureHall: parsed.lectureHall ? String(parsed.lectureHall) : undefined
+          lectureHall: parsed.lectureHall ? String(parsed.lectureHall) : undefined,
+          faculty: parsed.faculty
+            ? String(parsed.faculty)
+            : parsed.unit
+            ? String(parsed.unit)
+            : undefined,
+          roomType:
+            parsed.roomType === 'department' || parsed.roomType === 'classroom'
+              ? parsed.roomType
+              : undefined
         };
       }
       if (parsed.sn) {
@@ -354,14 +375,15 @@ export function parseScannedQrPayload(rawValue: string): ParsedQrResult {
     // Not JSON
   }
 
-  // 3. Explicit ROOM: prefix
+  // 3. Explicit ROOM: prefix (supports ROOM:room|hall|faculty)
   if (raw.toUpperCase().startsWith('ROOM:')) {
     const rest = raw.slice(5).trim();
-    const [roomPart, hallPart] = rest.split('|');
+    const [roomPart, hallPart, facultyPart] = rest.split('|');
     return {
       type: 'room',
       value: (roomPart || '').trim(),
-      lectureHall: hallPart ? hallPart.trim() : undefined
+      lectureHall: hallPart ? hallPart.trim() : undefined,
+      faculty: facultyPart ? facultyPart.trim() : undefined
     };
   }
 
