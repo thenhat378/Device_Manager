@@ -7,6 +7,7 @@ import { getAvatarUrl } from '../utils';
 interface UserManagementProps {
   currentUser: User;
   onAddToast: (title: string, message: string, type: ToastType) => void;
+  faculties?: string[];
 }
 
 interface StoredAccount {
@@ -16,7 +17,8 @@ interface StoredAccount {
 
 const LOCAL_STORAGE_USERS_KEY = 'DUE_REGISTERED_USERS_V1';
 
-export const UserManagement: React.FC<UserManagementProps> = ({ currentUser, onAddToast }) => {
+export const UserManagement: React.FC<UserManagementProps> = ({ currentUser, onAddToast, faculties }) => {
+  const facultyList = faculties && faculties.length > 0 ? faculties : FACULTIES;
   const [usersList, setUsersList] = useState<Array<{ user: User; password: string }>>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterRole, setFilterRole] = useState<string>('all');
@@ -30,7 +32,7 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser, onA
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<UserRole>('staff');
-  const [department, setDepartment] = useState(FACULTIES[0] || 'Phòng Cơ sở vật chất');
+  const [department, setDepartment] = useState(facultyList[0] || 'Phòng Cơ sở vật chất');
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
@@ -85,7 +87,7 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser, onA
     setEmail('');
     setPassword('123456');
     setRole('staff');
-    setDepartment(FACULTIES[0] || 'Phòng Cơ sở vật chất');
+    setDepartment(facultyList[0] || 'Phòng Cơ sở vật chất');
     setErrorMsg('');
     setIsAddEditModalOpen(true);
   };
@@ -454,7 +456,7 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser, onA
                   onChange={e => setDepartment(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-medium text-slate-900 focus:border-purple-600 focus:outline-hidden focus:ring-2 focus:ring-purple-600/20 bg-white"
                 >
-                  {FACULTIES.map(fac => (
+                  {facultyList.map(fac => (
                     <option key={fac} value={fac}>{fac}</option>
                   ))}
                 </select>

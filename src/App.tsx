@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useMemo, useState, useRef } from 'react';
 import { 
   Device, 
   InspectionRecord, 
@@ -18,7 +18,8 @@ import {
   TelegramTeamMember,
   KnowledgeBaseEntry,
   AiIncidentAnalysisResult,
-  RepairHistoryEvent
+  RepairHistoryEvent,
+  FunctionalUnit
 } from './types';
 import { db, auth } from './lib/firebase';
 import { 
@@ -37,10 +38,20 @@ import {
 } from 'firebase/firestore';
 import { handleFirestoreError, OperationType } from './lib/errorHandling';
 import { DEFAULT_KNOWLEDGE_BASE_ENTRIES } from './data/knowledgeBaseDefaults';
+import { FACULTIES } from './data/mockData';
+import {
+  FunctionalUnitDraft,
+  buildDefaultFunctionalUnits,
+  mergeUnitNames,
+  normalizeUniqueUnitCodes,
+  normalizeUnitCompareKey,
+  slugifyUnitId
+} from './utils/unitUtils';
 import { Header } from './components/Header';
 import { Sidebar, AppTab } from './components/Sidebar';
 import { LoginForm } from './components/LoginForm';
 import { DeviceManagement } from './components/DeviceManagement';
+import { UnitManagement } from './components/UnitManagement';
 import { IncidentCenter } from './components/IncidentCenter';
 import { MaintenanceForm } from './components/MaintenanceForm';
 import { DeviceTransferManagement } from './components/DeviceTransferManagement';
@@ -100,8 +111,15 @@ export default function App() {
   const [transfers, setTransfers] = useState<DeviceTransferRecord[]>([]);
   const [inventories, setInventories] = useState<DeviceInventoryRecord[]>([]);
   const [knowledgeBase, setKnowledgeBase] = useState<KnowledgeBaseEntry[]>([]);
+  const [units, setUnits] = useState<FunctionalUnit[]>([]);
+  const hasSeededUnitsRef = useRef(false);
   const [selectedTransferDeviceId, setSelectedTransferDeviceId] = useState<string | null>(null);
   const [selectedInventoryDevice, setSelectedInventoryDevice] = useState<Device | null>(null);
+
+  const facultyOptions = useMemo(
+    () => mergeUnitNames(units, devices, FACULTIES),
+    [units, devices]
+  );
 
   // Toast Notifications State
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -282,6 +300,46 @@ export default function App() {
     const item = sampleTypes[Math.floor(Math.random() * sampleTypes.length)];
     addToast(item.title, item.message, item.type, item.sn);
   };
+
+  // Sync Functional Units catalog in real-time (available on login/register & all app tabs)
+  useEffect(() => {
+    const unitsDocRef = doc(db, 'settings', 'functional_units');
+    const unsubUnits = onSnapshot(
+      unitsDocRef,
+      (snapshot) => {
+        if (snapshot.exists() && Array.isArray(snapshot.data()?.items)) {
+          const loaded = snapshot.data().items as FunctionalUnit[];
+          const { units: normalizedUnits, changed } = normalizeUniqueUnitCodes(loaded);
+          setUnits(normalizedUnits);
+          if (changed) {
+            setDoc(unitsDocRef, {
+              items: normalizedUnits,
+              updatedAt: new Date().toISOString()
+            }).catch((err) => {
+              console.warn('Auto-heal functional_units codes warning:', err);
+            });
+          }
+          return;
+        }
+        const seeded = buildDefaultFunctionalUnits(FACULTIES);
+        setUnits(seeded);
+        if (!hasSeededUnitsRef.current) {
+          hasSeededUnitsRef.current = true;
+          setDoc(unitsDocRef, {
+            items: seeded,
+            updatedAt: new Date().toISOString()
+          }).catch((err) => {
+            console.warn('Auto-seed functional_units warning:', err);
+          });
+        }
+      },
+      (error) => {
+        console.warn('Functional units sync fallback:', error);
+        setUnits(prev => (prev.length > 0 ? prev : buildDefaultFunctionalUnits(FACULTIES)));
+      }
+    );
+    return () => unsubUnits();
+  }, []);
 
   // Fetch from Express backend on mount
   useEffect(() => {
@@ -1252,6 +1310,137 @@ export default function App() {
     }
   };
 
+  // Functional Units CRUD Handlers (persisted in Firestore settings/functional_units)
+  const persistUnitsCatalog = async (nextUnits: FunctionalUnit[], operation: OperationType) => {
+    try {
+      const cleaned = nextUnits.map(u => sanitizeForFirestore(u));
+      await setDoc(doc(db, 'settings', 'functional_units'), {
+        items: cleaned,
+        updatedAt: new Date().toISOString()
+      });
+      setUnits(cleaned);
+    } catch (err) {
+      handleFirestoreError(err, operation, 'settings/functional_units');
+      throw err;
+    }
+  };
+
+  const handleAddUnit = async (draft: FunctionalUnitDraft) => {
+    const now = new Date().toISOString();
+    const baseId = slugifyUnitId(draft.name);
+    const existingIds = new Set(units.map(u => u.id));
+    let finalId = baseId;
+    let counter = 2;
+    while (existingIds.has(finalId)) {
+      finalId = `${baseId}-${counter}`;
+      counter++;
+    }
+
+    const newUnit: FunctionalUnit = {
+      id: finalId,
+      code: draft.code,
+      name: draft.name,
+      type: draft.type,
+      location: draft.location || '',
+      phone: draft.phone || '',
+      notes: draft.notes || '',
+      isActive: draft.isActive,
+      createdAt: now,
+      updatedAt: now
+    };
+
+    await persistUnitsCatalog([...units, newUnit], OperationType.CREATE);
+    addToast(
+      'Đã thêm đơn vị mới',
+      `Đơn vị "${newUnit.name}" (${newUnit.code}) đã được thêm vào danh mục.`,
+      'success'
+    );
+  };
+
+  const handleUpdateUnit = async (
+    id: string,
+    draft: FunctionalUnitDraft,
+    options?: { syncDevicesFromOldName?: string }
+  ) => {
+    const now = new Date().toISOString();
+    const nextUnits = units.map(unit =>
+      unit.id === id
+        ? {
+            ...unit,
+            code: draft.code,
+            name: draft.name,
+            type: draft.type,
+            location: draft.location || '',
+            phone: draft.phone || '',
+            notes: draft.notes || '',
+            isActive: draft.isActive,
+            updatedAt: now
+          }
+        : unit
+    );
+
+    await persistUnitsCatalog(nextUnits, OperationType.UPDATE);
+
+    let syncedDeviceCount = 0;
+    if (options?.syncDevicesFromOldName) {
+      const oldKey = normalizeUnitCompareKey(options.syncDevicesFromOldName);
+      const affectedDevices = devices.filter(
+        d => normalizeUnitCompareKey(d.location?.faculty || '') === oldKey
+      );
+      for (const dev of affectedDevices) {
+        try {
+          await updateDoc(doc(db, 'devices', dev.id), {
+            location: {
+              ...dev.location,
+              faculty: draft.name
+            },
+            updatedAt: now
+          });
+          syncedDeviceCount++;
+        } catch (err) {
+          console.warn(`Failed syncing device ${dev.id} faculty:`, err);
+        }
+      }
+    }
+
+    addToast(
+      'Đã cập nhật đơn vị',
+      syncedDeviceCount > 0
+        ? `Đã cập nhật "${draft.name}" và đồng bộ ${syncedDeviceCount} thiết bị liên quan.`
+        : `Thông tin đơn vị "${draft.name}" đã được lưu thành công.`,
+      'success'
+    );
+  };
+
+  const handleDeleteUnit = async (id: string) => {
+    const target = units.find(u => u.id === id);
+    const nextUnits = units.filter(u => u.id !== id);
+    await persistUnitsCatalog(nextUnits, OperationType.DELETE);
+    addToast(
+      'Đã xóa đơn vị',
+      target ? `Đã xóa "${target.name}" khỏi bảng danh mục đơn vị.` : 'Đã xóa đơn vị khỏi danh mục.',
+      'info'
+    );
+  };
+
+  const handleRestoreDefaultUnits = async (): Promise<number> => {
+    const existingKeys = new Set(units.map(u => normalizeUnitCompareKey(u.name)));
+    const existingIds = new Set(units.map(u => u.id));
+    const defaults = buildDefaultFunctionalUnits(FACULTIES);
+    const toAdd = defaults.filter(
+      d => !existingKeys.has(normalizeUnitCompareKey(d.name)) && !existingIds.has(d.id)
+    );
+    if (toAdd.length === 0) return 0;
+
+    await persistUnitsCatalog([...units, ...toAdd], OperationType.UPDATE);
+    addToast(
+      'Đã bổ sung đơn vị mặc định',
+      `Đã thêm lại ${toAdd.length} đơn vị chuẩn của Trường ĐH Kinh tế - ĐHĐN.`,
+      'success'
+    );
+    return toAdd.length;
+  };
+
 
 
   // Camera QR Scanner Trigger
@@ -1357,6 +1546,7 @@ export default function App() {
       {/* Main Container */}
       {!currentUser ? (
         <LoginForm
+          faculties={facultyOptions}
           onLoginSuccess={(u) => {
             setCurrentUser(u);
             addToast('Đăng nhập thành công', `Xin chào ${u.name}!`, 'success');
@@ -1381,6 +1571,7 @@ export default function App() {
             {activeTab === 'devices' && (
               <DeviceManagement
                 devices={devices}
+                faculties={facultyOptions}
                 currentUser={currentUser}
                 onAddDevice={handleAddDevice}
                 onUpdateDevice={handleUpdateDevice}
@@ -1395,6 +1586,17 @@ export default function App() {
                   setSelectedTransferDeviceId(device.id);
                   setActiveTab('transfers');
                 }}
+              />
+            )}
+
+            {activeTab === 'units' && currentUser?.role !== 'staff' && (
+              <UnitManagement
+                units={units}
+                devices={devices}
+                onAddUnit={handleAddUnit}
+                onUpdateUnit={handleUpdateUnit}
+                onDeleteUnit={handleDeleteUnit}
+                onRestoreDefaultUnits={handleRestoreDefaultUnits}
               />
             )}
 
@@ -1465,6 +1667,7 @@ export default function App() {
               <DeviceTransferManagement
                 devices={devices}
                 transfers={transfers}
+                faculties={facultyOptions}
                 currentUser={currentUser}
                 onAddTransfer={handleAddTransfer}
                 onOpenScanner={handleOpenScannerWithCallback}
@@ -1486,6 +1689,7 @@ export default function App() {
                 devices={devices}
                 transfers={transfers}
                 inventories={inventories}
+                faculties={facultyOptions}
                 currentUser={currentUser}
                 onAddInventory={handleAddInventory}
                 onUpdateDeviceStatus={handleUpdateDeviceStatus}
@@ -1499,6 +1703,7 @@ export default function App() {
             {activeTab === 'users' && currentUser?.role === 'admin' && (
               <UserManagement
                 currentUser={currentUser}
+                faculties={facultyOptions}
                 onAddToast={addToast}
               />
             )}
@@ -1542,6 +1747,7 @@ export default function App() {
         isOpen={isRoomQRPrintOpen}
         onClose={() => setIsRoomQRPrintOpen(false)}
         devices={devices}
+        faculties={facultyOptions}
       />
 
       {/* Admin Profile Settings Modal */}

@@ -7,6 +7,7 @@ import { getAvatarUrl } from '../utils';
 
 interface LoginFormProps {
   onLoginSuccess: (user: User) => void;
+  faculties?: string[];
 }
 
 interface StoredAccount {
@@ -16,7 +17,8 @@ interface StoredAccount {
 
 const LOCAL_STORAGE_USERS_KEY = 'DUE_REGISTERED_USERS_V1';
 
-export const LoginForm: React.FC<LoginFormProps> = ({ onLoginSuccess }) => {
+export const LoginForm: React.FC<LoginFormProps> = ({ onLoginSuccess, faculties }) => {
+  const facultyList = faculties && faculties.length > 0 ? faculties : FACULTIES;
   const [isRegistering, setIsRegistering] = useState(false);
   const [isForgotPassword, setIsForgotPassword] = useState(false);
   
@@ -26,7 +28,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onLoginSuccess }) => {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [selectedRole, setSelectedRole] = useState<UserRole>('staff');
-  const [selectedFaculty, setSelectedFaculty] = useState<string>(FACULTIES[0] || 'Khoa Công Nghệ Thông Tin');
+  const [selectedFaculty, setSelectedFaculty] = useState<string>(facultyList[0] || 'Phòng Cơ sở vật chất');
   
   // Forgot password fields
   const [forgotIdentifier, setForgotIdentifier] = useState('');
@@ -449,11 +451,15 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onLoginSuccess }) => {
                   onChange={(e) => setSelectedFaculty(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 pl-10 pr-4 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 bg-white"
                 >
-                  {FACULTIES.map(f => (
+                  {facultyList.map(f => (
                     <option key={f} value={f}>{f}</option>
                   ))}
-                  <option value="Phòng Quản trị cơ sở vật chất">Phòng Quản trị cơ sở vật chất</option>
-                  <option value="Bộ phận quản trị">Bộ phận quản trị</option>
+                  {!facultyList.includes('Phòng Quản trị cơ sở vật chất') && (
+                    <option value="Phòng Quản trị cơ sở vật chất">Phòng Quản trị cơ sở vật chất</option>
+                  )}
+                  {!facultyList.includes('Bộ phận quản trị') && (
+                    <option value="Bộ phận quản trị">Bộ phận quản trị</option>
+                  )}
                 </select>
               </div>
             </div>

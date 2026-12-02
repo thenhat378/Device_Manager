@@ -34,6 +34,7 @@ interface DeviceTransferManagementProps {
   onAddTransfer: (transfer: Omit<DeviceTransferRecord, 'id' | 'createdAt'>) => void;
   onOpenScanner: (callback: (sn: string) => void) => void;
   initialSelectedDeviceId?: string | null;
+  faculties?: string[];
 }
 
 export const DeviceTransferManagement: React.FC<DeviceTransferManagementProps> = ({
@@ -42,8 +43,10 @@ export const DeviceTransferManagement: React.FC<DeviceTransferManagementProps> =
   currentUser,
   onAddTransfer,
   onOpenScanner,
-  initialSelectedDeviceId
+  initialSelectedDeviceId,
+  faculties
 }) => {
+  const facultyList = faculties && faculties.length > 0 ? faculties : FACULTIES;
   const [activeView, setActiveView] = useState<'history' | 'timeline'>('history');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<string>('ALL');
@@ -83,7 +86,7 @@ export const DeviceTransferManagement: React.FC<DeviceTransferManagementProps> =
 
   // Aggregated Print Modal State
   const [isAggregatedPrintOpen, setIsAggregatedPrintOpen] = useState(false);
-  const [aggFaculty, setAggFaculty] = useState<string>(FACULTIES[0]);
+  const [aggFaculty, setAggFaculty] = useState<string>(facultyList[0]);
   const [aggDate, setAggDate] = useState<string>(() => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -177,7 +180,7 @@ export const DeviceTransferManagement: React.FC<DeviceTransferManagementProps> =
       setTargetRoom('Kho Bật Kỹ thuật A00');
       if (!reason) setReason('Thu hồi về kho Phòng Cơ sở vật chất để phục vụ kiểm kê, bảo dưỡng và điều phối lại');
     } else {
-      setTargetFaculty(FACULTIES[0]);
+      setTargetFaculty(facultyList[0]);
       setTargetLectureHall(LECTURE_HALLS[0]);
       setTargetRoom('Phòng A101');
       if (reason.includes('Thu hồi')) setReason('');
@@ -964,12 +967,18 @@ export const DeviceTransferManagement: React.FC<DeviceTransferManagementProps> =
                     <label className="text-[11px] font-semibold text-slate-600 mb-1 block">Khoa / Đơn Vị</label>
                     <input
                       type="text"
+                      list="transfer-faculty-options"
                       value={targetFaculty}
                       onChange={(e) => setTargetFaculty(e.target.value)}
                       placeholder="Tên Khoa / Đơn vị"
                       className="w-full bg-white border border-slate-300 rounded-lg p-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
                       required
                     />
+                    <datalist id="transfer-faculty-options">
+                      {facultyList.map(fac => (
+                        <option key={fac} value={fac} />
+                      ))}
+                    </datalist>
                   </div>
 
                   <div>
@@ -1387,10 +1396,12 @@ export const DeviceTransferManagement: React.FC<DeviceTransferManagementProps> =
                     onChange={(e) => setAggFaculty(e.target.value)}
                     className="w-full border border-slate-200 rounded-xl p-2 text-xs bg-white font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                   >
-                    {FACULTIES.map(fac => (
+                    {facultyList.map(fac => (
                       <option key={fac} value={fac}>{fac}</option>
                     ))}
-                    <option value="Phòng Cơ sở vật chất">Phòng Cơ sở vật chất</option>
+                    {!facultyList.includes('Phòng Cơ sở vật chất') && (
+                      <option value="Phòng Cơ sở vật chất">Phòng Cơ sở vật chất</option>
+                    )}
                   </select>
                 </div>
 

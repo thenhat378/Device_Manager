@@ -9,6 +9,21 @@ export interface User {
   avatar?: string;
 }
 
+export type FunctionalUnitType = 'phong' | 'khoa' | 'trung_tam' | 'vien' | 'khac';
+
+export interface FunctionalUnit {
+  id: string;
+  code: string;
+  name: string;
+  type: FunctionalUnitType;
+  location?: string;
+  phone?: string;
+  notes?: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type DeviceStatus = 'active' | 'maintenance_needed' | 'damaged' | 'decommissioned' | 'spare';
 
 export type DeviceCategory = string;

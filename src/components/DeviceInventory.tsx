@@ -37,6 +37,7 @@ interface DeviceInventoryProps {
   onAddToast: (title: string, message: string, type: 'info' | 'success' | 'warning' | 'error', deviceSn?: string) => void;
   selectedDeviceFromApp?: Device | null;
   onSelectDeviceFromApp?: (device: Device | null) => void;
+  faculties?: string[];
 }
 
 export const DeviceInventory: React.FC<DeviceInventoryProps> = ({
@@ -49,8 +50,10 @@ export const DeviceInventory: React.FC<DeviceInventoryProps> = ({
   onOpenScanner,
   onAddToast,
   selectedDeviceFromApp,
-  onSelectDeviceFromApp
+  onSelectDeviceFromApp,
+  faculties
 }) => {
+  const facultyList = faculties && faculties.length > 0 ? faculties : FACULTIES;
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDevice, setSelectedDevice] = useState<Device | null>(selectedDeviceFromApp || null);
   
@@ -64,7 +67,7 @@ export const DeviceInventory: React.FC<DeviceInventoryProps> = ({
 
   // Print Inventory Report states
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
-  const [printFaculty, setPrintFaculty] = useState<string>(FACULTIES[0] || 'Khoa CNTT');
+  const [printFaculty, setPrintFaculty] = useState<string>(facultyList[0] || 'Phòng Cơ sở vật chất');
   const [printYear, setPrintYear] = useState<number>(new Date().getFullYear());
   const [printFilterType, setPrintFilterType] = useState<'all' | 'checked' | 'unchecked'>('all');
   const [printAuditorName, setPrintAuditorName] = useState<string>(currentUser?.name || '');
@@ -839,7 +842,7 @@ export const DeviceInventory: React.FC<DeviceInventoryProps> = ({
                   onChange={(e) => setPrintFaculty(e.target.value)}
                   className="w-full border border-slate-200 rounded-lg p-2 bg-white font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                 >
-                  {FACULTIES.map(fac => (
+                  {facultyList.map(fac => (
                     <option key={fac} value={fac}>{fac}</option>
                   ))}
                 </select>

@@ -46,6 +46,7 @@ interface RoomQRPrintModalProps {
   onClose: () => void;
   devices: Device[];
   initialRoomKey?: string;
+  faculties?: string[];
 }
 
 const CUSTOM_ROOMS_STORAGE_KEY = 'DUE_CUSTOM_QR_ROOMS_V1';
@@ -58,8 +59,10 @@ export const RoomQRPrintModal: React.FC<RoomQRPrintModalProps> = ({
   isOpen,
   onClose,
   devices,
-  initialRoomKey
+  initialRoomKey,
+  faculties
 }) => {
+  const facultyList = faculties && faculties.length > 0 ? faculties : FACULTIES;
   const [qrMode, setQrMode] = useState<'telegram' | 'web'>('web');
   const [gridDensity, setGridDensity] = useState<2 | 4 | 6 | 9 | 12>(12);
   const [typeFilter, setTypeFilter] = useState<'ALL' | RoomLocationKind>('ALL');
@@ -502,7 +505,7 @@ export const RoomQRPrintModal: React.FC<RoomQRPrintModalProps> = ({
                 />
                 {newRoomType === 'department' && (
                   <datalist id="due-dept-suggestions">
-                    {FACULTIES.map(f => (
+                    {facultyList.map(f => (
                       <option key={f} value={f} />
                     ))}
                   </datalist>

@@ -702,3 +702,12 @@ export function buildIncidentTelegramHTML(
     `💻 Hệ thống Quản lý Thiết bị DUE`
   );
 }
+
+function formatPlainDeviceLine(deviceName?: string, deviceSn?: string): string {
+  const name = (deviceName || 'Thiết bị phòng học').trim();
+  const sn = (deviceSn || '').trim();
+  if (sn && sn.toUpperCase() !== 'N/A' && sn !== 'Không rõ SN' && !sn.startsWith('SN-CB-')) {
+    return `${name} (SN: ${sn})`;
+  }
+  return name;
+}

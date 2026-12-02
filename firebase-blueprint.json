@@ -116,6 +116,23 @@
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["title", "faultCategory", "deviceCategory", "symptoms", "keywords", "severityHint", "solutionSteps", "isActive", "usageCount", "createdBy", "createdAt", "updatedAt"]
+    },
+    "FunctionalUnit": {
+      "title": "FunctionalUnit",
+      "description": "University functional unit, department, faculty, center, or institute",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 32 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 150 },
+        "type": { "type": "string", "enum": ["phong", "khoa", "trung_tam", "vien", "khac"] },
+        "location": { "type": "string", "maxLength": 150 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["code", "name", "type", "isActive", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -138,6 +155,10 @@
     "/ai_knowledge_base/{kbId}": {
       "schema": { "$ref": "KnowledgeBaseEntry" },
       "description": "Knowledge base rules used to ground and train AI fault analysis"
+    },
+    "/settings/functional_units": {
+      "schema": { "$ref": "FunctionalUnit" },
+      "description": "Editable catalog of university functional units, departments, and faculties stored in settings"
     }
   }
 }

@@ -52,6 +52,7 @@ interface DeviceManagementProps {
   onReportIncidentForDevice?: (device: Device) => void;
   onTransferDevice?: (device: Device) => void;
   onImportDevices?: (devices: Device[]) => void;
+  faculties?: string[];
 }
 
 export const DeviceManagement: React.FC<DeviceManagementProps> = ({
@@ -67,7 +68,8 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
   onOpenRoomQRPrint,
   onReportIncidentForDevice,
   onTransferDevice,
-  onImportDevices
+  onImportDevices,
+  faculties
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedLectureHall, setSelectedLectureHall] = useState<string>('ALL');
@@ -208,12 +210,13 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
     return Array.from(new Set(combined.map(c => c.trim()))).filter(Boolean);
   }, [devices]);
 
-  // Get all unique faculties (predefined + any custom faculties in devices)
+  // Get all unique faculties (dynamic units catalog + any custom faculties in devices)
   const availableFaculties = React.useMemo(() => {
+    const baseList = faculties && faculties.length > 0 ? faculties : FACULTIES;
     const customFacs = devices.map(d => d.location.faculty);
-    const combined = [...FACULTIES, ...customFacs];
+    const combined = [...baseList, ...customFacs];
     return Array.from(new Set(combined.map(c => c.trim()))).filter(Boolean);
-  }, [devices]);
+  }, [devices, faculties]);
 
   // Get all unique lecture halls (predefined + any custom lecture halls in devices)
   const availableLectureHalls = React.useMemo(() => {
@@ -301,7 +304,7 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
     serialNumber: '',
     name: '',
     category: 'Máy chiếu' as DeviceCategory,
-    faculty: FACULTIES[0],
+    faculty: availableFaculties[0] || FACULTIES[0],
     lectureHall: LECTURE_HALLS[0],
     room: 'Phòng A101',
     status: 'active' as DeviceStatus,
@@ -321,7 +324,7 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
       serialNumber: '',
       name: '',
       category: 'Máy chiếu',
-      faculty: FACULTIES[0],
+      faculty: availableFaculties[0] || FACULTIES[0],
       lectureHall: LECTURE_HALLS[0],
       room: 'Phòng A101',
       status: 'active',
