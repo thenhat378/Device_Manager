@@ -78,12 +78,13 @@ import {
 export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
+  const [isRestoringSession, setIsRestoringSession] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<AppTab>('devices');
   const [isAdminProfileOpen, setIsAdminProfileOpen] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isChatbotOpen, setIsChatbotOpen] = useState(false);
 
-  // Clean up any legacy client-side auth storage from previous versions
+  // Clean up any legacy client-side auth storage & restore HttpOnly session on refresh
   useEffect(() => {
     try {
       localStorage.removeItem('current_user');
@@ -91,6 +92,28 @@ export default function App() {
     } catch {
       // Ignore storage access errors in restricted iframes
     }
+
+    let active = true;
+    fetch('/api/auth/session', {
+      credentials: 'same-origin',
+      cache: 'no-store'
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active) return;
+        if (data?.authenticated && data?.user && data?.token) {
+          setCurrentUser(data.user);
+          setAuthToken(data.token);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setIsRestoringSession(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -1490,12 +1513,14 @@ export default function App() {
       <Header
         currentUser={currentUser}
         onLogout={() => {
-          if (authToken) {
-            fetch('/api/auth/logout', {
-              method: 'POST',
-              headers: { Authorization: `Bearer ${authToken}` }
-            }).catch(() => {});
-          }
+          fetch('/api/auth/logout', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'X-Requested-With': 'XMLHttpRequest',
+              ...(authToken ? { Authorization: `Bearer ${authToken}` } : {})
+            }
+          }).catch(() => {});
           setAuthToken(null);
           setCurrentUser(null);
           addToast('Đã đăng xuất', 'Bạn đã đăng xuất khỏi hệ thống.', 'info');
@@ -1553,7 +1578,14 @@ export default function App() {
       />
 
       {/* Main Container */}
-      {!currentUser ? (
+      {isRestoringSession ? (
+        <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center bg-slate-50">
+          <div className="flex flex-col items-center gap-3 text-slate-500">
+            <div className="h-8 w-8 rounded-full border-2 border-slate-300 border-t-blue-600 animate-spin" />
+            <p className="text-xs font-semibold">Đang kiểm tra phiên đăng nhập...</p>
+          </div>
+        </div>
+      ) : !currentUser ? (
         <LoginForm
           faculties={facultyOptions}
           onLoginSuccess={(u, token) => {
@@ -1775,7 +1807,10 @@ export default function App() {
           onClose={() => setIsAdminProfileOpen(false)}
           currentUser={currentUser}
           authToken={authToken}
-          onUpdateUser={(updated) => setCurrentUser(updated)}
+          onUpdateUser={(updated, nextToken) => {
+            setCurrentUser(updated);
+            if (nextToken) setAuthToken(nextToken);
+          }}
           onAddToast={addToast}
         />
       )}

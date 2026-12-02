@@ -12,7 +12,7 @@ interface AdminProfileModalProps {
   onClose: () => void;
   currentUser: User;
   authToken: string | null;
-  onUpdateUser: (updatedUser: User) => void;
+  onUpdateUser: (updatedUser: User, nextAuthToken?: string) => void;
   onAddToast: (title: string, message: string, type: ToastType) => void;
 }
 
@@ -83,8 +83,10 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({
     try {
       const res = await fetch('/api/auth/me', {
         method: 'PUT',
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
           Authorization: `Bearer ${authToken}`
         },
         body: JSON.stringify({
@@ -100,7 +102,7 @@ export const AdminProfileModal: React.FC<AdminProfileModalProps> = ({
         return;
       }
 
-      onUpdateUser(data.user);
+      onUpdateUser(data.user, data.token);
       onAddToast(
         'Cập Nhật Tài Khoản Thành Công',
         'Tên đăng nhập và thông tin bảo mật của bạn đã được lưu.',

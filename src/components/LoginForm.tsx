@@ -37,6 +37,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
 
   // Server auth status (for one-time first-run admin claim)
   const [adminConfigured, setAdminConfigured] = useState<boolean>(true);
+  const [totalAccounts, setTotalAccounts] = useState<number>(1);
   const [statusLoaded, setStatusLoaded] = useState<boolean>(false);
 
   // Form fields (NO email — login uses the exact registered name)
@@ -55,11 +56,15 @@ export const LoginForm: React.FC<LoginFormProps> = ({
 
   useEffect(() => {
     let active = true;
-    fetch('/api/auth/status')
+    fetch('/api/auth/status', {
+      credentials: 'same-origin',
+      cache: 'no-store'
+    })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!active || !data) return;
         setAdminConfigured(Boolean(data.adminConfigured));
+        setTotalAccounts(typeof data.totalAccounts === 'number' ? data.totalAccounts : 0);
         setStatusLoaded(true);
       })
       .catch(() => {
@@ -106,7 +111,11 @@ export const LoginForm: React.FC<LoginFormProps> = ({
       try {
         const res = await fetch('/api/auth/login', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest'
+          },
           body: JSON.stringify({ username: trimmedName, password })
         });
         const data = await res.json().catch(() => ({}));
@@ -161,7 +170,11 @@ export const LoginForm: React.FC<LoginFormProps> = ({
 
       const res = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest'
+        },
         body: JSON.stringify(payload)
       });
       const data = await res.json().catch(() => ({}));
@@ -218,8 +231,8 @@ export const LoginForm: React.FC<LoginFormProps> = ({
           </div>
         </div>
 
-        {/* One-time First-Run Admin Setup Prompt (shown only before an admin exists) */}
-        {statusLoaded && !adminConfigured && mode !== 'bootstrap_admin' && mode !== 'forgot' && (
+        {/* One-time First-Run Admin Setup Prompt (shown only before any account or admin exists) */}
+        {statusLoaded && !adminConfigured && totalAccounts === 0 && mode !== 'bootstrap_admin' && mode !== 'forgot' && (
           <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-xs text-amber-900 space-y-2">
             <div className="flex items-start gap-2">
               <ShieldCheck className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />

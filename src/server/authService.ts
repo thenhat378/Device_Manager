@@ -45,14 +45,81 @@ export interface AuthenticatedRequest extends Request {
 }
 
 const STORE_FILE_PATH = path.join(os.tmpdir(), 'due-equipment-auth-accounts-v1.json');
-const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const SESSION_KEY_FILE_PATH = path.join(os.tmpdir(), 'due-equipment-session-key-v1.bin');
+const SESSION_COOKIE_NAME = 'due_session';
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const SESSION_TTL_SECONDS = Math.floor(SESSION_TTL_MS / 1000);
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_AUTH_ATTEMPTS_PER_WINDOW = 20;
 
-// Session signing key: read from process.env with a secure random in-memory fallback
-const SESSION_SECRET: Buffer = process.env.AUTH_SESSION_SECRET
-  ? crypto.createHash('sha256').update(process.env.AUTH_SESSION_SECRET).digest()
-  : crypto.randomBytes(32);
+// Session signing key: read from process.env, or fall back to a server-private 0600 key so dev restarts keep sessions valid
+function loadOrCreateSessionSecret(): Buffer {
+  if (process.env.AUTH_SESSION_SECRET) {
+    return crypto.createHash('sha256').update(process.env.AUTH_SESSION_SECRET).digest();
+  }
+  try {
+    if (fs.existsSync(SESSION_KEY_FILE_PATH)) {
+      const existing = fs.readFileSync(SESSION_KEY_FILE_PATH);
+      if (existing.length === 32) {
+        return existing;
+      }
+    }
+    const generated = crypto.randomBytes(32);
+    fs.writeFileSync(SESSION_KEY_FILE_PATH, generated, { mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32);
+  }
+}
+
+const SESSION_SECRET: Buffer = loadOrCreateSessionSecret();
+
+export function parseSessionCookieFromHeader(cookieHeader?: string): string | null {
+  if (!cookieHeader || typeof cookieHeader !== 'string') return null;
+  const segments = cookieHeader.split(';');
+  for (const segment of segments) {
+    const eqIdx = segment.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = segment.slice(0, eqIdx).trim();
+    if (key === SESSION_COOKIE_NAME) {
+      const val = segment.slice(eqIdx + 1).trim();
+      return val || null;
+    }
+  }
+  return null;
+}
+
+function setSessionCookie(res: Response, token: string) {
+  res.append(
+    'Set-Cookie',
+    `${SESSION_COOKIE_NAME}=${token}; Path=/; Max-Age=${SESSION_TTL_SECONDS}; HttpOnly; Secure; SameSite=None; Partitioned`
+  );
+}
+
+function clearSessionCookie(res: Response) {
+  res.append(
+    'Set-Cookie',
+    `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`
+  );
+}
+
+function isSameOriginMutationAllowed(req: Request): boolean {
+  const customHeader = String(req.headers['x-requested-with'] || '').trim();
+  if (customHeader) return true;
+
+  const origin = String(req.headers.origin || '').trim();
+  const forwardedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (!origin || !forwardedHost) return false;
+  try {
+    const parsedOrigin = new URL(origin);
+    return parsedOrigin.host.toLowerCase() === forwardedHost;
+  } catch {
+    return false;
+  }
+}
 
 export function hashPasswordScrypt(password: string, existingSalt?: string): { salt: string; hash: string } {
   const salt = existingSalt || crypto.randomBytes(16).toString('hex');
@@ -266,13 +333,29 @@ export function createAuthService() {
     }
   }
 
+  function extractRequestToken(req: Request): { token: string | null; viaCookie: boolean } {
+    const authHeader = String(req.headers.authorization || '');
+    if (authHeader.startsWith('Bearer ')) {
+      const bearer = authHeader.slice(7).trim();
+      if (bearer) return { token: bearer, viaCookie: false };
+    }
+    const cookieToken = parseSessionCookieFromHeader(req.headers.cookie);
+    if (cookieToken) {
+      return { token: cookieToken, viaCookie: true };
+    }
+    return { token: null, viaCookie: false };
+  }
+
   function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     pruneRevokedTokens();
-    const authHeader = String(req.headers.authorization || '');
-    if (!authHeader.startsWith('Bearer ')) {
+    const { token, viaCookie } = extractRequestToken(req);
+    if (!token) {
       return res.status(401).json({ error: 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.' });
     }
-    const token = authHeader.slice(7).trim();
+    const method = req.method.toUpperCase();
+    if (viaCookie && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !isSameOriginMutationAllowed(req)) {
+      return res.status(403).json({ error: 'Yêu cầu không hợp lệ (Origin mismatch).' });
+    }
     const payload = verifySessionToken(token);
     if (!payload || revokedJtis.has(payload.jti)) {
       return res.status(401).json({ error: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.' });
@@ -296,14 +379,36 @@ export function createAuthService() {
   }
 
   function registerRoutes(app: Express) {
-    // Public auth bootstrap status (never leaks usernames or secrets)
+    // Public auth bootstrap status (never cached, never leaks usernames or secrets)
     app.get('/api/auth/status', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
       const envAdmin = getEnvAdminConfig();
       res.json({
         adminConfigured: isAdminConfigured(),
         usingEnvAdmin: Boolean(envAdmin),
         totalAccounts: store.accounts.length + (envAdmin ? 1 : 0)
       });
+    });
+
+    // Silent session restoration on page refresh (reads HttpOnly Partitioned session cookie)
+    app.get('/api/auth/session', (req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      pruneRevokedTokens();
+      const { token } = extractRequestToken(req);
+      if (!token) {
+        return res.json({ authenticated: false, user: null });
+      }
+      const payload = verifySessionToken(token);
+      if (!payload || revokedJtis.has(payload.jti)) {
+        clearSessionCookie(res);
+        return res.json({ authenticated: false, user: null });
+      }
+      const user = findAccountById(payload.sub);
+      if (!user) {
+        clearSessionCookie(res);
+        return res.json({ authenticated: false, user: null });
+      }
+      return res.json({ authenticated: true, user, token });
     });
 
     // One-time first-run Admin setup (locks itself permanently once claimed or when ADMIN_PASSWORD is set)
@@ -357,6 +462,7 @@ export function createAuthService() {
 
       const publicUser = toPublicUser(newAdmin);
       const token = signSessionToken(publicUser);
+      setSessionCookie(res, token);
       return res.status(201).json({ token, user: publicUser });
     });
 
@@ -415,6 +521,7 @@ export function createAuthService() {
 
       const publicUser = toPublicUser(newAccount);
       const token = signSessionToken(publicUser);
+      setSessionCookie(res, token);
       return res.status(201).json({ token, user: publicUser });
     });
 
@@ -445,6 +552,7 @@ export function createAuthService() {
           clearFailedAttempts(req);
           const adminUser = getEnvAdminUser();
           const token = signSessionToken(adminUser);
+          setSessionCookie(res, token);
           return res.json({ token, user: adminUser });
         }
         recordFailedAttempt(req);
@@ -467,6 +575,7 @@ export function createAuthService() {
       clearFailedAttempts(req);
       const publicUser = toPublicUser(account);
       const token = signSessionToken(publicUser);
+      setSessionCookie(res, token);
       return res.json({ token, user: publicUser });
     });
 
@@ -475,6 +584,7 @@ export function createAuthService() {
       if (req.authTokenJti) {
         revokedJtis.set(req.authTokenJti, Date.now() + SESSION_TTL_MS);
       }
+      clearSessionCookie(res);
       return res.json({ success: true });
     });
 
@@ -551,7 +661,14 @@ export function createAuthService() {
       };
       saveStoreToDisk();
 
-      return res.json({ user: toPublicUser(store.accounts[idx]) });
+      const updatedPublicUser = toPublicUser(store.accounts[idx]);
+      if (newPassword && req.authTokenJti) {
+        revokedJtis.set(req.authTokenJti, Date.now() + SESSION_TTL_MS);
+      }
+      const freshToken = signSessionToken(updatedPublicUser);
+      setSessionCookie(res, freshToken);
+
+      return res.json({ user: updatedPublicUser, token: freshToken });
     });
 
     // --- ADMIN USER MANAGEMENT ROUTES ---

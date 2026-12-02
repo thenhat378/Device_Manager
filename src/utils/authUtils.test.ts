@@ -12,8 +12,18 @@ import {
   hashPasswordScrypt,
   verifyPasswordScrypt,
   signSessionToken,
-  verifySessionToken
+  verifySessionToken,
+  parseSessionCookieFromHeader
 } from '../server/authService.ts';
+
+test('parseSessionCookieFromHeader extracts due_session cookie safely', () => {
+  assert.equal(
+    parseSessionCookieFromHeader('foo=bar; due_session=abc.def; theme=light'),
+    'abc.def'
+  );
+  assert.equal(parseSessionCookieFromHeader('other=123'), null);
+  assert.equal(parseSessionCookieFromHeader(undefined), null);
+});
 
 test('normalizeLoginName and formatRegistrationName handle Vietnamese spacing and casing', () => {
   assert.equal(formatRegistrationName('  Nguyễn   Văn   An  '), 'Nguyễn Văn An');

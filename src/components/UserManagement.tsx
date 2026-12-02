@@ -72,6 +72,8 @@ export const UserManagement: React.FC<UserManagementProps> = ({
     setIsLoading(true);
     try {
       const res = await fetch('/api/auth/users', {
+        credentials: 'same-origin',
+        cache: 'no-store',
         headers: { Authorization: `Bearer ${authToken}` }
       });
       const data = await res.json().catch(() => ({}));
@@ -154,8 +156,10 @@ export const UserManagement: React.FC<UserManagementProps> = ({
 
       const res = await fetch(url, {
         method,
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
           Authorization: `Bearer ${authToken}`
         },
         body: JSON.stringify(payload)
@@ -196,7 +200,11 @@ export const UserManagement: React.FC<UserManagementProps> = ({
     try {
       const res = await fetch(`/api/auth/users/${userToDelete.id}`, {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${authToken}` }
+        credentials: 'same-origin',
+        headers: {
+          'X-Requested-With': 'XMLHttpRequest',
+          Authorization: `Bearer ${authToken}`
+        }
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
