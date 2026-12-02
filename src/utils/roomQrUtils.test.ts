@@ -11,6 +11,7 @@ import {
 } from './roomQrUtils';
 import {
   buildRoomWebReportLink,
+  getFaultConditionsForDevice,
   parseScannedQrPayload
 } from '../lib/telegramRoomQr';
 
@@ -229,4 +230,35 @@ test('buildRoomWebReportLink and parseScannedQrPayload round-trip room, hall, fa
   assert.equal(parsedClass.lectureHall, 'Giảng đường D');
   assert.equal(parsedClass.faculty, 'Khoa Thống kê - Tin học');
   assert.equal(parsedClass.roomType, 'classroom');
+});
+
+test('getFaultConditionsForDevice returns tailored fault conditions per device type', () => {
+  const projectorPreset = getFaultConditionsForDevice({ deviceName: 'Máy chiếu' });
+  assert.equal(projectorPreset.groupKey, 'projector');
+  assert.ok(projectorPreset.conditions.includes('Không lên'));
+  assert.ok(projectorPreset.conditions.includes('Không kết nối được'));
+  assert.ok(projectorPreset.conditions.includes('Kết nối không xuất tín hiệu'));
+
+  const sonyProjector = getFaultConditionsForDevice({
+    deviceName: 'Máy chiếu Sony VPL-EX433',
+    category: 'Máy chiếu'
+  });
+  assert.equal(sonyProjector.groupKey, 'projector');
+
+  const printer = getFaultConditionsForDevice({ deviceName: 'Máy in HP LaserJet' });
+  assert.equal(printer.groupKey, 'printer');
+  assert.ok(printer.conditions.includes('Đổ mực / hết mực'));
+  assert.ok(printer.conditions.includes('Kẹt giấy'));
+
+  const ac = getFaultConditionsForDevice({ deviceName: 'Điều hoà' });
+  assert.equal(ac.groupKey, 'ac');
+  assert.ok(ac.conditions.includes('Chạy nhưng không mát'));
+  assert.ok(ac.conditions.includes('Chảy nước dàn lạnh'));
+
+  const pc = getFaultConditionsForDevice({ deviceName: 'PC Intel I5', category: 'Máy tính' });
+  assert.equal(pc.groupKey, 'computer');
+  assert.ok(pc.conditions.includes('Lên nguồn nhưng không lên màn hình'));
+
+  const fallback = getFaultConditionsForDevice({ roomType: 'classroom' });
+  assert.equal(fallback.groupKey, 'general');
 });

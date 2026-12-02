@@ -2,12 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { User, UserRole } from '../types';
 import { INITIAL_USERS, FACULTIES } from '../data/mockData';
 import { DUELogo } from './DUELogo';
-import { Lock, Mail, ArrowRight, CheckCircle2, Phone, UserPlus, LogIn, Building2, User as UserIcon } from 'lucide-react';
+import { Lock, Mail, ArrowRight, CheckCircle2, Phone, UserPlus, LogIn, Building2, User as UserIcon, Wrench } from 'lucide-react';
 import { getAvatarUrl } from '../utils';
 
 interface LoginFormProps {
   onLoginSuccess: (user: User) => void;
   faculties?: string[];
+  onOpenQuickReport?: () => void;
 }
 
 interface StoredAccount {
@@ -17,7 +18,11 @@ interface StoredAccount {
 
 const LOCAL_STORAGE_USERS_KEY = 'DUE_REGISTERED_USERS_V1';
 
-export const LoginForm: React.FC<LoginFormProps> = ({ onLoginSuccess, faculties }) => {
+export const LoginForm: React.FC<LoginFormProps> = ({
+  onLoginSuccess,
+  faculties,
+  onOpenQuickReport
+}) => {
   const facultyList = faculties && faculties.length > 0 ? faculties : FACULTIES;
   const [isRegistering, setIsRegistering] = useState(false);
   const [isForgotPassword, setIsForgotPassword] = useState(false);
@@ -655,6 +660,22 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onLoginSuccess, faculties 
       )}
 
 
+
+        {onOpenQuickReport && !isForgotPassword && (
+          <div className="pt-4 border-t border-slate-200 space-y-2">
+            <button
+              type="button"
+              onClick={onOpenQuickReport}
+              className="w-full min-h-[42px] flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 hover:border-[#0F4C81] text-slate-800 px-4 py-2.5 text-xs font-bold transition"
+            >
+              <Wrench className="h-4 w-4 text-[#0F4C81] shrink-0" />
+              <span>Báo hỏng nhanh trên máy tính (Không cần đăng nhập)</span>
+            </button>
+            <p className="text-[11px] text-slate-500 text-center">
+              Chọn trực tiếp phòng học hoặc phòng ban để gửi báo hỏng mà không cần quét mã QR
+            </p>
+          </div>
+        )}
 
       </div>
     </div>

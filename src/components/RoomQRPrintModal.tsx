@@ -1227,21 +1227,23 @@ export const RoomQRPrintModal: React.FC<RoomQRPrintModalProps> = ({
                             <div className="bg-white p-0.5 rounded shrink-0">
                               <DUELogo
                                 size="sm"
-                                className={isDense12 ? 'w-3.5 h-4' : 'w-4 h-5'}
+                                className={isDense12 ? 'w-4 h-5' : 'w-4.5 h-5.5'}
                               />
                             </div>
                             <div className="min-w-0 flex-1">
-                              {!isDense12 && (
-                                <div className="text-[8px] font-medium tracking-wide text-white/80 leading-none truncate">
-                                  ĐH Kinh tế - ĐH Đà Nẵng
-                                </div>
-                              )}
                               <div
                                 className={`${
-                                  isDense12 ? 'text-[9.5px]' : 'text-[10.5px] mt-0.5'
+                                  isDense12 ? 'text-[7.5px]' : 'text-[8.5px]'
+                                } font-medium tracking-wide text-white/90 leading-tight truncate`}
+                              >
+                                Trường Đại học Kinh tế
+                              </div>
+                              <div
+                                className={`${
+                                  isDense12 ? 'text-[9px]' : 'text-[10.5px] mt-0.5'
                                 } font-bold tracking-tight text-white leading-tight truncate`}
                               >
-                                {isDept ? 'PHÒNG BAN · ĐƠN VỊ' : 'PHÒNG HỌC · GIẢNG ĐƯỜNG'}
+                                Phòng Cơ sở vật chất
                               </div>
                             </div>
                           </div>

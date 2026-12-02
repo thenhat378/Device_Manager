@@ -1468,6 +1468,7 @@ export default function App() {
         faculty={publicReportRoom.faculty}
         roomType={publicReportRoom.roomType}
         initialCode={publicReportRoom.initialCode}
+        units={units}
         onExitToApp={() => {
           setPublicReportRoom(null);
           if (typeof window !== 'undefined') {
@@ -1555,6 +1556,12 @@ export default function App() {
           onLoginSuccess={(u) => {
             setCurrentUser(u);
             addToast('Đăng nhập thành công', `Xin chào ${u.name}!`, 'success');
+          }}
+          onOpenQuickReport={() => {
+            setPublicReportRoom({ room: '', lectureHall: '' });
+            if (typeof window !== 'undefined') {
+              window.history.replaceState({}, '', `${window.location.pathname}?quickReport=1`);
+            }
           }}
         />
       ) : (

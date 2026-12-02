@@ -13,6 +13,7 @@ import {
   TELEGRAM_BOT_LINK,
   STANDARD_ROOM_EQUIPMENT,
   TelegramTeamMember,
+  getFaultConditionsForDevice,
   buildRoomTelegramLink,
   buildRoomWebReportLink,
   parseScannedQrPayload,
@@ -2281,6 +2282,48 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                   </div>
                 </div>
 
+                {/* Gợi ý tình trạng hư hỏng theo loại thiết bị */}
+                {(() => {
+                  const presetGroup = getFaultConditionsForDevice({
+                    deviceName: selectedIncidentDevice.name,
+                    category: selectedIncidentDevice.category
+                  });
+                  return (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-700">
+                          Tình trạng hư hỏng ({presetGroup.groupLabel})
+                        </span>
+                        <span className="text-[11px] text-slate-400">Nhấn để điền nhanh</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {presetGroup.conditions.map(cond => {
+                          const isSelected = incidentForm.description.trim() === cond;
+                          return (
+                            <button
+                              key={cond}
+                              type="button"
+                              onClick={() =>
+                                setIncidentForm(prev => ({
+                                  ...prev,
+                                  description: prev.description.trim() === cond ? '' : cond
+                                }))
+                              }
+                              className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition ${
+                                isSelected
+                                  ? 'bg-rose-600 text-white border-rose-600'
+                                  : 'bg-white border-slate-200 hover:border-rose-400 text-slate-700'
+                              }`}
+                            >
+                              {cond}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 {/* Form nhập liệu chi tiết lỗi */}
                 <div className="space-y-1">
                   <label htmlFor="txtDescription" className="block text-xs font-bold text-slate-700"><b>Mô tả chi tiết lỗi *</b></label>
@@ -2445,6 +2488,48 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                     </select>
                   </div>
                 </div>
+
+                {/* Gợi ý tình trạng hư hỏng theo loại thiết bị đang chọn */}
+                {(() => {
+                  const presetGroup = getFaultConditionsForDevice({
+                    deviceName: incidentForm.deviceName || customCategory,
+                    category: customCategory
+                  });
+                  return (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-700">
+                          Tình trạng hư hỏng ({presetGroup.groupLabel})
+                        </span>
+                        <span className="text-[11px] text-slate-400">Nhấn để điền nhanh</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {presetGroup.conditions.map(cond => {
+                          const isSelected = incidentForm.description.trim() === cond;
+                          return (
+                            <button
+                              key={cond}
+                              type="button"
+                              onClick={() =>
+                                setIncidentForm(prev => ({
+                                  ...prev,
+                                  description: prev.description.trim() === cond ? '' : cond
+                                }))
+                              }
+                              className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition ${
+                                isSelected
+                                  ? 'bg-rose-600 text-white border-rose-600'
+                                  : 'bg-white border-slate-200 hover:border-rose-400 text-slate-700'
+                              }`}
+                            >
+                              {cond}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <div className="space-y-1">
                   <label htmlFor="txtCustomDescription" className="block text-xs font-bold text-slate-700">Mô tả chi tiết sự cố phòng học *</label>

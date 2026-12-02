@@ -42,6 +42,241 @@ export const STANDARD_DEPARTMENT_FAULT_CONDITIONS = [
   'Sự cố khác'
 ] as const;
 
+export interface DeviceFaultPresetGroup {
+  groupKey: string;
+  groupLabel: string;
+  conditions: readonly string[];
+}
+
+export const DEVICE_FAULT_CONDITION_GROUPS: Record<string, DeviceFaultPresetGroup> = {
+  projector: {
+    groupKey: 'projector',
+    groupLabel: 'Máy chiếu',
+    conditions: [
+      'Không lên',
+      'Không kết nối được',
+      'Kết nối không xuất tín hiệu',
+      'Hình ảnh mờ / sai màu / chớp tắt',
+      'Báo đèn đỏ / quá nhiệt',
+      'Hư hỏng vật lý / điều khiển hỏng',
+      'Sự cố khác'
+    ]
+  },
+  screen: {
+    groupKey: 'screen',
+    groupLabel: 'Màn chiếu',
+    conditions: [
+      'Không kéo xuống / không cuộn lên được',
+      'Động cơ điện không hoạt động',
+      'Kẹt màn / lệch trục',
+      'Rách / nhăn / bẩn màn chiếu',
+      'Remote / công tắc không hoạt động',
+      'Sự cố khác'
+    ]
+  },
+  cable: {
+    groupKey: 'cable',
+    groupLabel: 'Cáp tín hiệu',
+    conditions: [
+      'Không nhận tín hiệu',
+      'Tín hiệu chập chờn / mất màu',
+      'Lỏng đầu cắm / gãy chân HDMI-VGA',
+      'Đứt dây / hư hỏng vật lý',
+      'Thiếu dây cáp kết nối',
+      'Sự cố khác'
+    ]
+  },
+  audio: {
+    groupKey: 'audio',
+    groupLabel: 'Âm thanh / Micro',
+    conditions: [
+      'Không có âm thanh',
+      'Âm thanh rè / hú / nhiễu',
+      'Micro không bắt tiếng / hết pin',
+      'Amply không lên nguồn',
+      'Mất kết nối giữa micro và loa',
+      'Sự cố khác'
+    ]
+  },
+  display: {
+    groupKey: 'display',
+    groupLabel: 'Màn hình / Tivi / LED',
+    conditions: [
+      'Không lên màn hình',
+      'Không nhận tín hiệu đầu vào',
+      'Màn hình bị sọc / điểm chết / nhấp nháy',
+      'Mất màu / lệch khung hình',
+      'Cảm ứng / điều khiển không hoạt động',
+      'Sự cố khác'
+    ]
+  },
+  ac: {
+    groupKey: 'ac',
+    groupLabel: 'Điều hoà',
+    conditions: [
+      'Không lên nguồn',
+      'Chạy nhưng không mát',
+      'Chảy nước dàn lạnh',
+      'Kêu to / rung mạnh',
+      'Báo lỗi đèn nhấp nháy',
+      'Hỏng remote / không nhận điều khiển',
+      'Sự cố khác'
+    ]
+  },
+  electrical: {
+    groupKey: 'electrical',
+    groupLabel: 'Thiết bị điện',
+    conditions: [
+      'Mất điện / nhảy CB (Aptomat)',
+      'Đèn không sáng / nhấp nháy',
+      'Quạt không quay / quay yếu',
+      'Ổ cắm lỏng / chập cháy / có mùi khét',
+      'Công tắc bị hỏng / kẹt',
+      'Sự cố khác'
+    ]
+  },
+  furniture: {
+    groupKey: 'furniture',
+    groupLabel: 'Bàn ghế',
+    conditions: [
+      'Gãy chân / bung mối hàn',
+      'Lỏng ốc vít / lung lay',
+      'Mặt bàn / ghế nứt vỡ',
+      'Bản lề / ngăn kéo hỏng',
+      'Sự cố khác'
+    ]
+  },
+  computer: {
+    groupKey: 'computer',
+    groupLabel: 'Máy tính',
+    conditions: [
+      'Không lên nguồn',
+      'Lên nguồn nhưng không lên màn hình',
+      'Lỗi Windows / treo máy / màn hình xanh',
+      'Không kết nối được mạng / Wi-Fi',
+      'Hỏng chuột / bàn phím / cổng USB',
+      'Chạy chậm / nghi nhiễm virus',
+      'Sự cố khác'
+    ]
+  },
+  printer: {
+    groupKey: 'printer',
+    groupLabel: 'Máy in',
+    conditions: [
+      'Đổ mực / hết mực',
+      'Kẹt giấy',
+      'Không kết nối được máy tính / in mạng',
+      'Bản in mờ / sọc đen / lem mực',
+      'Không kéo được giấy',
+      'Không lên nguồn / báo lỗi đèn đỏ',
+      'Sự cố khác'
+    ]
+  },
+  scanner: {
+    groupKey: 'scanner',
+    groupLabel: 'Máy scan',
+    conditions: [
+      'Không kết nối được máy tính',
+      'Không kéo giấy / kẹt giấy',
+      'Bản scan bị sọc / mờ / lệch',
+      'Không lên nguồn',
+      'Lỗi phần mềm / driver scan',
+      'Sự cố khác'
+    ]
+  },
+  photocopier: {
+    groupKey: 'photocopier',
+    groupLabel: 'Máy photocopy',
+    conditions: [
+      'Đổ mực / hết mực',
+      'Kẹt giấy',
+      'Bản photo mờ / sọc / đen nền',
+      'Không in / scan qua mạng được',
+      'Báo mã lỗi trên màn hình',
+      'Không lên nguồn',
+      'Sự cố khác'
+    ]
+  },
+  network: {
+    groupKey: 'network',
+    groupLabel: 'Thiết bị Mạng',
+    conditions: [
+      'Mất kết nối Internet / Wi-Fi',
+      'Mạng chập chờn / tốc độ chậm',
+      'Không nhận dây mạng LAN',
+      'Thiết bị mạng không lên nguồn',
+      'Sự cố khác'
+    ]
+  }
+};
+
+export const ALL_KNOWN_FAULT_CONDITIONS: readonly string[] = Array.from(
+  new Set([
+    ...STANDARD_FAULT_CONDITIONS,
+    ...STANDARD_DEPARTMENT_FAULT_CONDITIONS,
+    ...Object.values(DEVICE_FAULT_CONDITION_GROUPS).flatMap(g => g.conditions)
+  ])
+);
+
+export function getFaultConditionsForDevice(params: {
+  deviceName?: string;
+  category?: string;
+  roomType?: RoomLocationKind;
+}): DeviceFaultPresetGroup {
+  const combined = `${params.category || ''} ${params.deviceName || ''}`.trim().toLowerCase();
+
+  if (combined) {
+    if (/(màn chiếu|man chieu|projection screen)/i.test(combined)) {
+      return DEVICE_FAULT_CONDITION_GROUPS.screen;
+    }
+    if (/(máy chiếu|may chieu|projector|sony vpl|viewsonic|epson|panasonic pt)/i.test(combined)) {
+      return DEVICE_FAULT_CONDITION_GROUPS.projector;
+    }
+    if (/(cáp tín hiệu|cap tin hieu|hdmi|vga|displayport|dây cáp|day cap|cáp kết nối)/i.test(combined)) {
+      return DEVICE_FAULT_CONDITION_GROUPS.cable;
+    }
+    if (/(âm thanh|am thanh|amply|ampli|loa|micro|mic\b|mixer)/i.test(combined)) {
+      return DEVICE_FAULT_CONDITION_GROUPS.audio;
+    }
+    if (/(màn hình|man hinh|led ht|bảng tương tác|bang tuong tac|tivi|\btv\b|monitor)/i.test(combined)) {
+      return DEVICE_FAULT_CONDITION_GROUPS.display;
+    }
+    if (/(điều hoà|điều hòa|dieu hoa|máy lạnh|may lanh)/i.test(combined)) {
+      return DEVICE_FAULT_CONDITION_GROUPS.ac;
+    }
+    if (/(photocopy|máy photo|may photo|ricoh|toshiba e-studio|xerox)/i.test(combined)) {
+      return DEVICE_FAULT_CONDITION_GROUPS.photocopier;
+    }
+    if (/(máy in|may in|printer|laserjet|canon lbp|brother hl)/i.test(combined)) {
+      return DEVICE_FAULT_CONDITION_GROUPS.printer;
+    }
+    if (/(máy scan|may scan|máy quét|may quet|scanner)/i.test(combined)) {
+      return DEVICE_FAULT_CONDITION_GROUPS.scanner;
+    }
+    if (/(máy tính|may tinh|\bpc\b|laptop|desktop|workstation|case\b)/i.test(combined)) {
+      return DEVICE_FAULT_CONDITION_GROUPS.computer;
+    }
+    if (/(thiết bị điện|thiet bi dien|đèn|den\b|quạt|quat|ổ cắm|o cam|aptomat|\bcb\b|công tắc|cong tac)/i.test(combined)) {
+      return DEVICE_FAULT_CONDITION_GROUPS.electrical;
+    }
+    if (/(bàn ghế|ban ghe|\bbàn\b|\bghế\b|bục giảng|buc giang|\btủ\b)/i.test(combined)) {
+      return DEVICE_FAULT_CONDITION_GROUPS.furniture;
+    }
+    if (/(thiết bị mạng|thiet bi mang|\bmạng\b|wifi|wi-fi|router|switch|access point|\bap\b)/i.test(combined)) {
+      return DEVICE_FAULT_CONDITION_GROUPS.network;
+    }
+  }
+
+  return {
+    groupKey: 'general',
+    groupLabel: params.roomType === 'department' ? 'Thiết bị phòng ban' : 'Thiết bị chung',
+    conditions:
+      params.roomType === 'department'
+        ? STANDARD_DEPARTMENT_FAULT_CONDITIONS
+        : STANDARD_FAULT_CONDITIONS
+  };
+}
+
 export function detectRoomLocationKind(params: {
   room?: string;
   lectureHall?: string;

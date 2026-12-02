@@ -15,8 +15,8 @@ import {
   TELEGRAM_BOT_USERNAME,
   STANDARD_ROOM_EQUIPMENT,
   STANDARD_DEPARTMENT_EQUIPMENT,
-  STANDARD_FAULT_CONDITIONS,
-  STANDARD_DEPARTMENT_FAULT_CONDITIONS,
+  ALL_KNOWN_FAULT_CONDITIONS,
+  getFaultConditionsForDevice,
   detectRoomLocationKind,
   normalizeRoomName,
   formatRoomDisplay,
@@ -481,6 +481,29 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
     }
   }
 
+  async function listPublicFunctionalUnits() {
+    const db = getFirestoreDb();
+    if (!db) return [];
+    try {
+      const snap = await getDoc(doc(db, 'settings', 'functional_units'));
+      if (!snap.exists()) return [];
+      const rawItems = (snap.data() as any)?.items;
+      if (!Array.isArray(rawItems)) return [];
+      return rawItems
+        .filter((u: any) => u && u.name && u.isActive !== false)
+        .map((u: any) => ({
+          id: String(u.id || u.name),
+          code: String(u.code || ''),
+          name: String(u.name || '').trim(),
+          type: String(u.type || 'khac'),
+          location: String(u.location || '').trim()
+        }));
+    } catch (err) {
+      console.warn('[Public Rooms] Failed listing functional units:', err);
+      return [];
+    }
+  }
+
   async function getIncidentById(incidentId: string): Promise<(IncidentTelegramPayload & { id: string; telegramMessageId?: number; telegramChatId?: string }) | null> {
     const db = getFirestoreDb();
     if (db && incidentId && !incidentId.startsWith('TEST-')) {
@@ -883,8 +906,12 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
     return roomType === 'department' ? STANDARD_DEPARTMENT_EQUIPMENT : STANDARD_ROOM_EQUIPMENT;
   }
 
-  function getConditionPresetsForType(roomType: RoomLocationKind): readonly string[] {
-    return roomType === 'department' ? STANDARD_DEPARTMENT_FAULT_CONDITIONS : STANDARD_FAULT_CONDITIONS;
+  function getConditionPresetsForType(
+    roomType: RoomLocationKind,
+    deviceName?: string,
+    category?: string
+  ): readonly string[] {
+    return getFaultConditionsForDevice({ deviceName, category, roomType }).conditions;
   }
 
   async function handleStartCommand(chatId: string, userId: string, from: any, startParam: string) {
@@ -1384,7 +1411,10 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       session.step = 'select_condition';
       qrSessions.set(sessionKey, session);
 
-      const conditions = getConditionPresetsForType(session.roomType);
+      const conditions = getConditionPresetsForType(
+        session.roomType,
+        session.selectedDevice?.name
+      );
 
       await telegramApi('editMessageText', {
         chat_id: chatId,
@@ -1397,7 +1427,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
           `👇 <b>Bước 2/3:</b> Chọn <b>tình trạng hư hỏng</b> bên dưới (hoặc gõ trực tiếp mô tả sự cố):`,
         reply_markup: {
           inline_keyboard: conditions.map((cond, idx) => [
-            { text: `${cond === 'Đổ mực' ? '🖨️' : '⚠️'} ${cond}`, callback_data: `qrcond:${idx}` }
+            { text: `${cond.includes('Đổ mực') ? '🖨️' : '⚠️'} ${cond}`, callback_data: `qrcond:${idx}` }
           ])
         }
       });
@@ -1419,7 +1449,10 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       }
 
       const condIdx = Number(data.slice('qrcond:'.length));
-      const conditions = getConditionPresetsForType(session.roomType);
+      const conditions = getConditionPresetsForType(
+        session.roomType,
+        session.selectedDevice?.name
+      );
       session.faultCondition = conditions[condIdx] || 'Sự cố khác';
       session.step = 'confirm_or_describe';
       qrSessions.set(sessionKey, session);
@@ -1521,7 +1554,10 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
           `💻 <b>Thiết bị:</b> ${escapeTelegramHTML(session.selectedDevice?.name || 'Thiết bị')}\n\n` +
           `👇 <b>Bước 3/3:</b> Chọn nhanh tình trạng lỗi bên dưới <b>HOẶC gõ trực tiếp mô tả sự cố rồi gửi</b>:`,
         reply_markup: {
-          inline_keyboard: STANDARD_FAULT_CONDITIONS.map((fault, idx) => [
+          inline_keyboard: getConditionPresetsForType(
+            session.roomType,
+            session.selectedDevice?.name
+          ).map((fault, idx) => [
             { text: `⚠️ ${fault}`, callback_data: `qrfault:${idx}` }
           ])
         }
@@ -1544,8 +1580,12 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       }
 
       const idx = Number(data.slice('qrfault:'.length));
+      const dynamicConditions = getConditionPresetsForType(
+        session.roomType,
+        session.selectedDevice?.name
+      );
       const faultDesc =
-        STANDARD_FAULT_CONDITIONS[idx] || QUICK_FAULTS[idx] || 'Thiết bị gặp sự cố cần kiểm tra';
+        dynamicConditions[idx] || QUICK_FAULTS[idx] || 'Thiết bị gặp sự cố cần kiểm tra';
       await telegramApi('answerCallbackQuery', {
         callback_query_id: callbackId,
         text: '🚀 Đang gửi báo cáo sự cố...'
@@ -1717,7 +1757,10 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       activeQrSession.step = 'select_condition';
       qrSessions.set(sessionKey, activeQrSession);
 
-      const conditions = getConditionPresetsForType(activeQrSession.roomType);
+      const conditions = getConditionPresetsForType(
+        activeQrSession.roomType,
+        activeQrSession.selectedDevice.name
+      );
       const titleBanner =
         activeQrSession.roomType === 'department'
           ? `🏢 <b>BÁO HỎNG NHANH PHÒNG BAN - DUE</b>`
@@ -1733,7 +1776,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
           `👇 <b>Bước 2/3:</b> Chọn <b>tình trạng hư hỏng</b> bên dưới (hoặc gõ trực tiếp mô tả sự cố):`,
         reply_markup: {
           inline_keyboard: conditions.map((cond, idx) => [
-            { text: `${cond === 'Đổ mực' ? '🖨️' : '⚠️'} ${cond}`, callback_data: `qrcond:${idx}` }
+            { text: `${cond.includes('Đổ mực') ? '🖨️' : '⚠️'} ${cond}`, callback_data: `qrcond:${idx}` }
           ])
         }
       });
@@ -1775,9 +1818,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       const [roomPart, devicePart, ...restParts] = parts;
       let faultCondition = '';
       let faultNotes = '';
-      const allKnownConditions = Array.from(
-        new Set([...STANDARD_DEPARTMENT_FAULT_CONDITIONS, ...STANDARD_FAULT_CONDITIONS])
-      );
+      const allKnownConditions = ALL_KNOWN_FAULT_CONDITIONS;
 
       if (restParts.length === 1) {
         const matchedCond = allKnownConditions.find(
@@ -2446,11 +2487,14 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       }
     });
 
-    // 9c. Public Classroom List (lightweight fallback list if user types room manually)
+    // 9c. Public Classroom & Functional Units List (for desktop direct selection without QR scan)
     app.get('/api/public/rooms', async (_req: Request, res: Response) => {
       try {
-        const rooms = await listAvailableRooms();
-        res.json({ success: true, rooms });
+        const [rooms, units] = await Promise.all([
+          listAvailableRooms(),
+          listPublicFunctionalUnits()
+        ]);
+        res.json({ success: true, rooms, units });
       } catch (err: any) {
         res.status(500).json({ error: err?.message || 'Không thể tải danh sách phòng.' });
       }

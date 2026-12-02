@@ -7,13 +7,19 @@ import {
   RoomLocationKind,
   STANDARD_ROOM_EQUIPMENT,
   STANDARD_DEPARTMENT_EQUIPMENT,
-  STANDARD_FAULT_CONDITIONS,
-  STANDARD_DEPARTMENT_FAULT_CONDITIONS,
   detectRoomLocationKind,
+  getFaultConditionsForDevice,
   buildRoomTelegramLink,
   formatRoomDisplay,
   formatRoomLocation
 } from '../lib/telegramRoomQr';
+import { FACULTIES, LECTURE_HALLS } from '../data/mockData';
+import { FunctionalUnit } from '../types';
+import {
+  DEFAULT_DEPARTMENT_ZONES,
+  getDefaultZoneForUnitType
+} from '../utils/roomQrUtils';
+import { inferUnitType, normalizeUnitCompareKey } from '../utils/unitUtils';
 import {
   Camera,
   Send,
@@ -30,7 +36,8 @@ import {
   MapPin,
   Check,
   Building2,
-  GraduationCap
+  GraduationCap,
+  LogIn
 } from 'lucide-react';
 
 interface PublicRoomReportViewProps {
@@ -39,6 +46,7 @@ interface PublicRoomReportViewProps {
   faculty?: string;
   roomType?: RoomLocationKind;
   initialCode?: string;
+  units?: FunctionalUnit[];
   onExitToApp?: () => void;
 }
 
@@ -60,6 +68,14 @@ interface RoomSummary {
   lectureHall: string;
   faculty: string;
   deviceCount: number;
+}
+
+interface PublicUnitSummary {
+  id: string;
+  code?: string;
+  name: string;
+  type?: string;
+  location?: string;
 }
 
 type SeverityLevel = 'low' | 'medium' | 'high' | 'urgent';
@@ -172,13 +188,26 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
   lectureHall: initialHall = '',
   faculty: initialFacultyProp = '',
   roomType: initialRoomType,
-  initialCode = ''
+  initialCode = '',
+  units: initialUnits = [],
+  onExitToApp
 }) => {
   const initialFaculty = initialFacultyProp.trim() || readFacultyFromUrl();
   const hasInitialContext = Boolean(initialRoom.trim() || initialCode.trim());
 
-  // Mode: 'scan' (camera/barcode scanner) vs 'chat' (active instant room report)
+  // Mode: 'scan' (location picker / barcode scanner) vs 'chat' (active instant room report)
   const [viewMode, setViewMode] = useState<'scan' | 'chat'>(hasInitialContext ? 'chat' : 'scan');
+  // Entry sub-tab when selecting location: default to 'select' so PC users don't hit webcam errors
+  const [entryTab, setEntryTab] = useState<'select' | 'scan'>('select');
+
+  // Direct Desktop Location Picker State (Giảng đường vs Phòng ban)
+  const [pickerMode, setPickerMode] = useState<RoomLocationKind>('classroom');
+  const [pickerHall, setPickerHall] = useState<string>(LECTURE_HALLS[2] || 'Giảng đường D');
+  const [pickerClassRoom, setPickerClassRoom] = useState<string>('');
+  const [pickerClassFaculty, setPickerClassFaculty] = useState<string>('Phòng Cơ sở vật chất');
+  const [pickerDeptUnit, setPickerDeptUnit] = useState<string>('');
+  const [pickerDeptZone, setPickerDeptZone] = useState<string>(DEFAULT_DEPARTMENT_ZONES[0] || 'Nhà Điều hành');
+  const [pickerDeptRoom, setPickerDeptRoom] = useState<string>('');
 
   // Resolved Room & Devices Context
   const [resolvedRoom, setResolvedRoom] = useState<string>(
@@ -199,11 +228,22 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
   const [roomDevices, setRoomDevices] = useState<RoomDeviceItem[]>([]);
   const [isResolving, setIsResolving] = useState<boolean>(hasInitialContext);
 
-  // Scanner state
+  // Scanner & catalog state
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [manualCode, setManualCode] = useState('');
   const [availableRooms, setAvailableRooms] = useState<RoomSummary[]>([]);
+  const [publicUnits, setPublicUnits] = useState<PublicUnitSummary[]>(() =>
+    initialUnits
+      .filter(u => u.isActive)
+      .map(u => ({
+        id: u.id,
+        code: u.code,
+        name: u.name,
+        type: u.type,
+        location: u.location || ''
+      }))
+  );
   const [isScanningFile, setIsScanningFile] = useState(false);
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const scanLockRef = useRef(false);
@@ -253,18 +293,41 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
     }
   }, [messages, isSubmitting]);
 
-  // Load room suggestions when in scan mode (for quick manual fallback if no camera)
+  // Load room & unit suggestions when in entry/scan mode (for direct desktop selection without camera)
   useEffect(() => {
-    if (viewMode !== 'scan' || availableRooms.length > 0) return;
+    if (viewMode !== 'scan' || (availableRooms.length > 0 && publicUnits.length > 0)) return;
     fetch('/api/public/rooms')
       .then(r => r.json())
       .then(data => {
-        if (data?.success && Array.isArray(data.rooms)) {
-          setAvailableRooms(data.rooms);
+        if (data?.success) {
+          if (Array.isArray(data.rooms)) {
+            setAvailableRooms(data.rooms);
+          }
+          if (Array.isArray(data.units) && data.units.length > 0) {
+            setPublicUnits(data.units);
+          }
         }
       })
       .catch(() => {});
-  }, [viewMode, availableRooms.length]);
+  }, [viewMode, availableRooms.length, publicUnits.length]);
+
+  const effectiveUnitList: PublicUnitSummary[] =
+    publicUnits.length > 0
+      ? publicUnits
+      : FACULTIES.map((name, idx) => ({
+          id: `fallback-${idx}`,
+          name,
+          type: inferUnitType(name),
+          location: ''
+        }));
+
+  useEffect(() => {
+    if (!pickerDeptUnit && effectiveUnitList.length > 0) {
+      const first = effectiveUnitList[0];
+      setPickerDeptUnit(first.name);
+      setPickerDeptZone(first.location || getDefaultZoneForUnitType(inferUnitType(first.name)));
+    }
+  }, [effectiveUnitList, pickerDeptUnit]);
 
   // Stop camera helper
   const stopCamera = async () => {
@@ -342,9 +405,9 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
     }
   };
 
-  // Camera lifecycle when entering/leaving scan mode
+  // Camera lifecycle: only start webcam when user explicitly opens Camera Scan tab
   useEffect(() => {
-    if (viewMode !== 'scan') {
+    if (viewMode !== 'scan' || entryTab !== 'scan') {
       void stopCamera();
       return;
     }
@@ -357,7 +420,7 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
       clearTimeout(timer);
       void stopCamera();
     };
-  }, [viewMode]);
+  }, [viewMode, entryTab]);
 
   // USB / Bluetooth HID barcode scanner listener when in scan mode
   useEffect(() => {
@@ -662,6 +725,41 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
     void resolveCodeAndStartChat(val);
   };
 
+  const handleDesktopPickerSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void stopCamera();
+    if (pickerMode === 'classroom') {
+      const cleanRoom = pickerClassRoom.trim();
+      if (!cleanRoom) return;
+      const cleanHall = pickerHall.trim() || LECTURE_HALLS[0] || 'Giảng đường A';
+      const cleanFaculty = pickerClassFaculty.trim() || 'Phòng Cơ sở vật chất';
+      if (typeof window !== 'undefined') {
+        const urlParams = new URLSearchParams();
+        urlParams.set('reportRoom', cleanRoom);
+        urlParams.set('hall', cleanHall);
+        urlParams.set('faculty', cleanFaculty);
+        urlParams.set('type', 'classroom');
+        window.history.replaceState({}, '', `${window.location.pathname}?${urlParams.toString()}`);
+      }
+      void loadRoomAndStartChat(cleanRoom, cleanHall, 'classroom', cleanFaculty);
+      return;
+    }
+
+    const cleanUnit = pickerDeptUnit.trim();
+    if (!cleanUnit) return;
+    const cleanZone = pickerDeptZone.trim() || 'Nhà Điều hành';
+    const cleanRoom = pickerDeptRoom.trim() || cleanUnit;
+    if (typeof window !== 'undefined') {
+      const urlParams = new URLSearchParams();
+      urlParams.set('reportRoom', cleanRoom);
+      urlParams.set('hall', cleanZone);
+      urlParams.set('faculty', cleanUnit);
+      urlParams.set('type', 'dept');
+      window.history.replaceState({}, '', `${window.location.pathname}?${urlParams.toString()}`);
+    }
+    void loadRoomAndStartChat(cleanRoom, cleanZone, 'department', cleanUnit);
+  };
+
   const handleSubmitQuickReport = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedDevice || isSubmitting) return;
@@ -763,10 +861,19 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
 
   const activeEquipmentPresets =
     locationKind === 'department' ? STANDARD_DEPARTMENT_EQUIPMENT : STANDARD_ROOM_EQUIPMENT;
-  const activeFaultPresets =
-    locationKind === 'department'
-      ? STANDARD_DEPARTMENT_FAULT_CONDITIONS
-      : STANDARD_FAULT_CONDITIONS;
+  const activeFaultGroup = getFaultConditionsForDevice({
+    deviceName: selectedDevice?.name,
+    category: selectedDevice?.category,
+    roomType: locationKind
+  });
+  const activeFaultPresets = activeFaultGroup.conditions;
+
+  // Clear previously selected condition if it doesn't belong to the newly selected device type
+  useEffect(() => {
+    if (selectedCondition && !activeFaultPresets.includes(selectedCondition)) {
+      setSelectedCondition('');
+    }
+  }, [activeFaultGroup.groupKey, selectedCondition, activeFaultPresets]);
 
   const handleSwitchLocationKind = (nextKind: RoomLocationKind) => {
     if (nextKind === locationKind) return;
@@ -833,12 +940,15 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
             {viewMode === 'chat' && (
               <button
                 type="button"
-                onClick={() => setViewMode('scan')}
+                onClick={() => {
+                  setEntryTab('select');
+                  setViewMode('scan');
+                }}
                 className="min-h-[40px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
-                title="Quét mã phòng hoặc thiết bị khác"
+                title="Đổi phòng hoặc quét mã khác"
               >
-                <ScanLine className="h-4 w-4 text-[#0F4C81]" />
-                <span className="hidden sm:inline">Quét mã khác</span>
+                <MapPin className="h-4 w-4 text-[#0F4C81]" />
+                <span className="hidden sm:inline">Đổi vị trí</span>
               </button>
             )}
 
@@ -852,33 +962,312 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
               <Send className="h-3.5 w-3.5 text-sky-600" />
               <span className="hidden sm:inline">Telegram</span>
             </a>
+
+            {onExitToApp && (
+              <button
+                type="button"
+                onClick={onExitToApp}
+                className="min-h-[40px] px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 transition whitespace-nowrap shrink-0"
+                title="Quay lại màn hình đăng nhập hệ thống"
+              >
+                <LogIn className="h-3.5 w-3.5 text-slate-500" />
+                <span className="hidden sm:inline">Đăng nhập</span>
+              </button>
+            )}
           </div>
         </header>
 
-        {/* MODE 1: CAMERA BARCODE / QR SCANNER */}
+        {/* MODE 1: DESKTOP DIRECT LOCATION PICKER & CAMERA BARCODE / QR SCANNER */}
         {viewMode === 'scan' ? (
           <main className="flex-1 overflow-y-auto px-4 py-5 sm:px-6 space-y-5">
-            <style>{`
-              #${scannerElemId} video {
-                object-fit: cover !important;
-                width: 100% !important;
-                height: 100% !important;
-                border-radius: 0.75rem !important;
-              }
-              #${scannerElemId} canvas { display: none !important; }
-              #${scannerElemId}__dashboard_section,
-              #${scannerElemId}__header_message,
-              #${scannerElemId}__status_span { display: none !important; }
-            `}</style>
-
-            <div className="space-y-1">
-              <h2 className="text-lg font-bold text-slate-900 tracking-tight">
-                Đưa camera vào mã vạch hoặc QR dán tại phòng
-              </h2>
-              <p className="text-sm text-slate-600">
-                Hệ thống tự nhận diện tên phòng và giảng đường để mở khung chat báo hỏng ngay lập tức.
-              </p>
+            {/* Clean 2-Tab Switcher: Select Location on PC vs Scan QR */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="inline-flex w-full bg-slate-100 p-1 rounded-xl border border-slate-200 gap-1">
+                <button
+                  type="button"
+                  onClick={() => setEntryTab('select')}
+                  className={`flex-1 min-h-[40px] px-3 py-2 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition whitespace-nowrap ${
+                    entryTab === 'select'
+                      ? 'bg-white text-[#0F4C81] shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <MapPin className="h-4 w-4 shrink-0" />
+                  <span>Chọn vị trí trực tiếp</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEntryTab('scan')}
+                  className={`flex-1 min-h-[40px] px-3 py-2 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition whitespace-nowrap ${
+                    entryTab === 'scan'
+                      ? 'bg-white text-[#0F4C81] shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Camera className="h-4 w-4 shrink-0" />
+                  <span>Quét mã QR / Vạch</span>
+                </button>
+              </div>
             </div>
+
+            {entryTab === 'select' ? (
+              <div className="space-y-5">
+                <div className="space-y-1">
+                  <h2 className="text-lg font-bold text-slate-900 tracking-tight">
+                    Chọn phòng học hoặc phòng ban cần báo hỏng
+                  </h2>
+                  <p className="text-sm text-slate-600">
+                    Dùng trực tiếp trên máy tính mà không cần đăng nhập hay quét mã QR.
+                  </p>
+                </div>
+
+                {/* 2-Mode Toggle: Giảng đường vs Phòng ban */}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPickerMode('classroom')}
+                    className={`min-h-[46px] px-3.5 py-2.5 rounded-xl border text-sm font-bold inline-flex items-center justify-center gap-2 transition ${
+                      pickerMode === 'classroom'
+                        ? 'bg-[#0F4C81] text-white border-[#0F4C81]'
+                        : 'bg-white text-slate-700 border-slate-200 hover:border-[#0F4C81]'
+                    }`}
+                  >
+                    <GraduationCap className="h-4 w-4 shrink-0" />
+                    <span>Giảng đường / Phòng học</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPickerMode('department')}
+                    className={`min-h-[46px] px-3.5 py-2.5 rounded-xl border text-sm font-bold inline-flex items-center justify-center gap-2 transition ${
+                      pickerMode === 'department'
+                        ? 'bg-[#065F46] text-white border-[#065F46]'
+                        : 'bg-white text-slate-700 border-slate-200 hover:border-[#065F46]'
+                    }`}
+                  >
+                    <Building2 className="h-4 w-4 shrink-0" />
+                    <span>Phòng ban / Đơn vị</span>
+                  </button>
+                </div>
+
+                {/* Direct Location Form */}
+                <form
+                  onSubmit={handleDesktopPickerSubmit}
+                  className="rounded-2xl bg-slate-50/80 border border-slate-200 p-4 space-y-3.5"
+                >
+                  {pickerMode === 'classroom' ? (
+                    <>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Khu vực Giảng đường <span className="text-rose-600">*</span>
+                          </label>
+                          <select
+                            value={pickerHall}
+                            onChange={e => setPickerHall(e.target.value)}
+                            className="w-full min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-[#0F4C81] focus:outline-none"
+                          >
+                            {LECTURE_HALLS.map(h => (
+                              <option key={h} value={h}>
+                                {h}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Tên phòng học <span className="text-rose-600">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={pickerClassRoom}
+                            onChange={e => setPickerClassRoom(e.target.value)}
+                            placeholder="VD: D105, A203, E301..."
+                            className="w-full min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-[#0F4C81] focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Đơn vị / Khoa quản lý (nếu có)
+                        </label>
+                        <select
+                          value={pickerClassFaculty}
+                          onChange={e => setPickerClassFaculty(e.target.value)}
+                          className="w-full min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-[#0F4C81] focus:outline-none"
+                        >
+                          {effectiveUnitList.map(u => (
+                            <option key={u.id} value={u.name}>
+                              {u.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={!pickerClassRoom.trim()}
+                        className="w-full min-h-[44px] rounded-xl bg-[#0F4C81] hover:bg-[#0c3d68] disabled:opacity-40 text-white text-sm font-bold transition"
+                      >
+                        Mở biểu mẫu báo hỏng phòng học
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Chọn Phòng ban / Đơn vị chức năng <span className="text-rose-600">*</span>
+                        </label>
+                        <select
+                          value={pickerDeptUnit}
+                          onChange={e => {
+                            const val = e.target.value;
+                            setPickerDeptUnit(val);
+                            const matched = effectiveUnitList.find(
+                              u => normalizeUnitCompareKey(u.name) === normalizeUnitCompareKey(val)
+                            );
+                            if (matched) {
+                              setPickerDeptZone(
+                                matched.location || getDefaultZoneForUnitType(inferUnitType(matched.name))
+                              );
+                            }
+                          }}
+                          className="w-full min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-[#065F46] focus:outline-none"
+                        >
+                          {effectiveUnitList.map(u => (
+                            <option key={u.id} value={u.name}>
+                              {u.code ? `[${u.code}] ${u.name}` : u.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Khu vực / Tòa nhà
+                          </label>
+                          <select
+                            value={pickerDeptZone}
+                            onChange={e => setPickerDeptZone(e.target.value)}
+                            className="w-full min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-[#065F46] focus:outline-none"
+                          >
+                            {DEFAULT_DEPARTMENT_ZONES.map(z => (
+                              <option key={z} value={z}>
+                                {z}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Số phòng làm việc (tùy chọn)
+                          </label>
+                          <input
+                            type="text"
+                            value={pickerDeptRoom}
+                            onChange={e => setPickerDeptRoom(e.target.value)}
+                            placeholder="VD: H002, A202..."
+                            className="w-full min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#065F46] focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={!pickerDeptUnit.trim()}
+                        className="w-full min-h-[44px] rounded-xl bg-[#065F46] hover:bg-[#054d39] disabled:opacity-40 text-white text-sm font-bold transition"
+                      >
+                        Mở biểu mẫu báo hỏng phòng ban
+                      </button>
+                    </>
+                  )}
+                </form>
+
+                {/* Quick clickable suggestions from registered rooms */}
+                {availableRooms.length > 0 && (
+                  <div className="space-y-2.5 pt-2 border-t border-slate-200">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-slate-600">
+                        Hoặc chọn nhanh phòng đã có thiết bị trên hệ thống
+                      </p>
+                      <span className="text-xs text-slate-400 tabular-nums">
+                        {availableRooms.length} phòng
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      value={manualCode}
+                      onChange={e => setManualCode(e.target.value)}
+                      placeholder="Lọc nhanh tên phòng, giảng đường hoặc mã SN..."
+                      className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F4C81] focus:outline-none"
+                    />
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {filteredRoomSuggestions.map(r => (
+                        <button
+                          key={`${r.room}-${r.lectureHall}`}
+                          type="button"
+                          onClick={() => {
+                            void stopCamera();
+                            void loadRoomAndStartChat(
+                              r.room,
+                              r.lectureHall,
+                              detectRoomLocationKind({
+                                room: r.room,
+                                lectureHall: r.lectureHall,
+                                faculty: r.faculty
+                              }),
+                              r.faculty
+                            );
+                          }}
+                          className="min-h-[48px] text-left px-3 py-2 rounded-xl border border-slate-200 hover:border-[#0F4C81] hover:bg-slate-50 transition"
+                        >
+                          <div className="text-sm font-semibold text-slate-900 truncate">
+                            {formatRoomDisplay(r.room)}
+                          </div>
+                          <div className="text-xs text-slate-500 truncate">
+                            {r.lectureHall || r.faculty || `${r.deviceCount} thiết bị`}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {resolvedRoom && (
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('chat')}
+                    className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-semibold transition"
+                  >
+                    Quay lại báo hỏng {resolvedRoom}
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                <style>{`
+                  #${scannerElemId} video {
+                    object-fit: cover !important;
+                    width: 100% !important;
+                    height: 100% !important;
+                    border-radius: 0.75rem !important;
+                  }
+                  #${scannerElemId} canvas { display: none !important; }
+                  #${scannerElemId}__dashboard_section,
+                  #${scannerElemId}__header_message,
+                  #${scannerElemId}__status_span { display: none !important; }
+                `}</style>
+
+                <div className="space-y-1">
+                  <h2 className="text-lg font-bold text-slate-900 tracking-tight">
+                    Đưa camera vào mã vạch hoặc QR dán tại phòng
+                  </h2>
+                  <p className="text-sm text-slate-600">
+                    Hệ thống tự nhận diện tên phòng, khu vực và đơn vị quản lý để mở biểu mẫu báo hỏng ngay.
+                  </p>
+                </div>
 
             {/* Camera Viewfinder */}
             <div className="relative rounded-2xl overflow-hidden bg-slate-950 border border-slate-200 aspect-[4/3] sm:aspect-[16/10] flex items-center justify-center">
@@ -1012,6 +1401,8 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
                 </div>
               )}
             </div>
+              </>
+            )}
           </main>
         ) : (
           /* MODE 2: INSTANT CLASSROOM QR QUICK REPORT & LIVE TRACKING */
@@ -1273,11 +1664,15 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
 
                     {/* 2. Tình trạng hư hỏng */}
                     <section className="rounded-2xl bg-white border border-slate-200 p-4 space-y-3 shadow-2xs">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <h2 className="text-sm font-bold text-slate-900">
                           2. Tình trạng hư hỏng
                         </h2>
-                        <span className="text-[11px] text-slate-500">Chọn nhanh hoặc nhập mô tả</span>
+                        <span className="text-xs font-medium text-slate-500">
+                          {selectedDevice
+                            ? `Gợi ý theo: ${activeFaultGroup.groupLabel}`
+                            : 'Chọn thiết bị ở bước 1 để hiện đúng tình trạng'}
+                        </span>
                       </div>
 
                       <div className="flex flex-wrap gap-2">
