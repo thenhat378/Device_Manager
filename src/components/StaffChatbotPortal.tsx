@@ -39,6 +39,8 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { User, Device, IncidentReport, IncidentSeverity, IncidentStatus } from '../types';
 import { AcademicMarkdown } from './AcademicMarkdown';
+import { TELEGRAM_BOT_USERNAME, TELEGRAM_BOT_DISPLAY_NAME, TELEGRAM_BOT_LINK } from '../lib/telegramRoomQr';
+import { formatDurationDetailed, getIncidentAcceptanceInfo } from '../lib/incidentTime';
 
 interface StaffChatbotPortalProps {
   currentUser: User;
@@ -65,9 +67,6 @@ interface ChatMessage {
   };
   incidentSubmitted?: boolean;
 }
-
-const TELEGRAM_BOT_USERNAME = 'CSVC_DUE_bot';
-const TELEGRAM_BOT_LINK = `https://t.me/${TELEGRAM_BOT_USERNAME}`;
 
 const QUICK_PROMPTS = [
   { icon: '📽️', label: 'Máy chiếu Laser & Màn điện', prompt: 'Báo hỏng máy chiếu phòng học không lên nguồn, đèn LED báo lỗi' },
@@ -115,7 +114,7 @@ export const StaffChatbotPortal: React.FC<StaffChatbotPortalProps> = ({
         {
           id: 'welcome-staff',
           sender: 'bot',
-          text: `👋 Xin chào **${currentUser.name}** (${currentUser.department || 'Cán bộ Khoa/Giảng đường'})!\n\nTôi là **Trợ lý Ảo CSVC DUE**, sẵn sàng hỗ trợ Quý Thầy/Cô:\n• **Báo hỏng tức thì**: Gõ sự cố hoặc phòng học (ví dụ: *"Phòng D305 máy chiếu không lên"*).\n• **Phát thông báo qua Bot Telegram @CSVC_DUE_bot**: Sự cố sẽ lập tức gửi đến Kỹ thuật viên trực ban tiếp nhận xử lý.\n• **Theo dõi lịch sử tiếp nhận & phản hồi**: Quý Thầy/Cô có thể theo dõi tiến độ xử lý và trích xuất báo cáo tại tab bên cạnh bất cứ lúc nào!`,
+          text: `👋 Xin chào **${currentUser.name}** (${currentUser.department || 'Cán bộ Khoa/Giảng đường'})!\n\nTôi là **Trợ lý Ảo CSVC DUE**, sẵn sàng hỗ trợ Quý Thầy/Cô:\n• **Báo hỏng tức thì**: Gõ sự cố hoặc phòng học (ví dụ: *"Phòng D305 máy chiếu không lên"*).\n• **Phát thông báo qua Bot Telegram ${TELEGRAM_BOT_DISPLAY_NAME}**: Sự cố sẽ lập tức gửi đến Kỹ thuật viên trực ban tiếp nhận xử lý.\n• **Theo dõi lịch sử tiếp nhận & phản hồi**: Quý Thầy/Cô có thể theo dõi tiến độ xử lý và trích xuất báo cáo tại tab bên cạnh bất cứ lúc nào!`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         }
       ]);
@@ -146,7 +145,7 @@ export const StaffChatbotPortal: React.FC<StaffChatbotPortalProps> = ({
 - Nội dung sự cố: ${draft.description}
 - Cán bộ báo: ${currentUser.name} (${currentUser.email})
 - Thời gian báo: ${timeStr}
--> Kính gửi Kỹ thuật viên CSVC qua Telegram Bot @${TELEGRAM_BOT_USERNAME} tiếp nhận xử lý!`;
+-> Kính gửi Kỹ thuật viên CSVC qua Telegram Bot ${TELEGRAM_BOT_DISPLAY_NAME} tiếp nhận xử lý!`;
   };
 
   // Chat message submission
@@ -216,7 +215,7 @@ export const StaffChatbotPortal: React.FC<StaffChatbotPortalProps> = ({
           {
             id: `bot-fallback-${Date.now()}`,
             sender: 'bot',
-            text: `Tôi đã ghi nhận sự cố tại **${detectedRoom || 'Phòng học'}** đối với **${detectedDevice}**.\n\nQuý Thầy/Cô hãy kiểm tra thông tin dưới đây và nhấn nút gửi để lưu phiếu và phát thông báo qua **Bot Telegram (@${TELEGRAM_BOT_USERNAME})** nhé!`,
+            text: `Tôi đã ghi nhận sự cố tại **${detectedRoom || 'Phòng học'}** đối với **${detectedDevice}**.\n\nQuý Thầy/Cô hãy kiểm tra thông tin dưới đây và nhấn nút gửi để lưu phiếu và phát thông báo qua **Bot Telegram (${TELEGRAM_BOT_DISPLAY_NAME})** nhé!`,
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             incidentDraft: {
               room: detectedRoom || 'Phòng học',
@@ -232,7 +231,7 @@ export const StaffChatbotPortal: React.FC<StaffChatbotPortalProps> = ({
           {
             id: `bot-fallback-info-${Date.now()}`,
             sender: 'bot',
-            text: `Tôi đã nhận tin nhắn của Quý Thầy/Cô. Nếu cần báo hỏng gấp thiết bị giảng đường, Thầy/Cô có thể gõ rõ tên phòng và thiết bị (Ví dụ: *"Phòng D305 hỏng máy chiếu"*) hoặc liên hệ Kỹ thuật viên qua Bot Telegram **@${TELEGRAM_BOT_USERNAME}**!`,
+            text: `Tôi đã nhận tin nhắn của Quý Thầy/Cô. Nếu cần báo hỏng gấp thiết bị giảng đường, Thầy/Cô có thể gõ rõ tên phòng và thiết bị (Ví dụ: *"Phòng D305 hỏng máy chiếu"*) hoặc liên hệ Kỹ thuật viên qua Bot Telegram **${TELEGRAM_BOT_DISPLAY_NAME}**!`,
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
           }
         ]);
@@ -278,7 +277,7 @@ export const StaffChatbotPortal: React.FC<StaffChatbotPortalProps> = ({
         {
           id: `bot-confirm-${Date.now()}`,
           sender: 'bot',
-          text: `🎉 **Đã gửi báo hỏng thành công!**\n• Phòng: **${draft.room}**\n• Thiết bị: **${draft.deviceName}**\n• Kênh tiếp nhận: **Đã lưu phiếu & phát thông báo tới Bot Telegram (@${TELEGRAM_BOT_USERNAME})**.\n\nKỹ thuật viên CSVC sẽ tiếp nhận và phản hồi tới Quý Thầy/Cô sớm nhất. Thầy/Cô có thể bấm tab **"Lịch Sử Tiếp Nhận & Phản Hồi"** để theo dõi và xuất báo cáo!`,
+          text: `🎉 **Đã gửi báo hỏng thành công!**\n• Phòng: **${draft.room}**\n• Thiết bị: **${draft.deviceName}**\n• Kênh tiếp nhận: **Đã lưu phiếu & phát thông báo tới Bot Telegram (${TELEGRAM_BOT_DISPLAY_NAME})**.\n\nKỹ thuật viên CSVC sẽ tiếp nhận và phản hồi tới Quý Thầy/Cô sớm nhất. Thầy/Cô có thể bấm tab **"Lịch Sử Tiếp Nhận & Phản Hồi"** để theo dõi và xuất báo cáo!`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         }
       ]);
@@ -286,7 +285,7 @@ export const StaffChatbotPortal: React.FC<StaffChatbotPortalProps> = ({
       if (onAddToast) {
         onAddToast(
           'Đã gửi báo hỏng CSVC',
-          `Sự cố tại ${draft.room} đã được phát thông báo tới Telegram Bot @${TELEGRAM_BOT_USERNAME}`,
+          `Sự cố tại ${draft.room} đã được phát thông báo tới Telegram Bot ${TELEGRAM_BOT_DISPLAY_NAME}`,
           'success',
           deviceSn
         );
@@ -305,7 +304,7 @@ export const StaffChatbotPortal: React.FC<StaffChatbotPortalProps> = ({
       setCopiedTelegramMsg(true);
       setTimeout(() => setCopiedTelegramMsg(false), 2500);
       if (onAddToast) {
-        onAddToast('Đã sao chép tin nhắn', `Nội dung đã được sao chép để gửi qua Telegram @${TELEGRAM_BOT_USERNAME}!`, 'info');
+        onAddToast('Đã sao chép tin nhắn', `Nội dung đã được sao chép để gửi qua Telegram ${TELEGRAM_BOT_DISPLAY_NAME}!`, 'info');
       }
     });
   };
@@ -454,7 +453,7 @@ export const StaffChatbotPortal: React.FC<StaffChatbotPortalProps> = ({
         `"${inc.deviceSn || ''}"`,
         `"${severityText}"`,
         `"${(inc.description || '').replace(/"/g, '""')}"`,
-        `"Telegram Bot @${TELEGRAM_BOT_USERNAME}"`,
+        `"Telegram Bot ${TELEGRAM_BOT_DISPLAY_NAME}"`,
         `"${statusText}"`,
         `"${inc.acceptedBy || ''}"`,
         `"${acceptedTime}"`,
@@ -508,7 +507,7 @@ export const StaffChatbotPortal: React.FC<StaffChatbotPortalProps> = ({
             Trợ Lý AI CSVC & Quản Lý Sự Cố Giảng Đường
           </h2>
           <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-            Hỗ trợ cán bộ khoa báo hỏng nhanh qua chatbot, tự động phát thông báo tới Bot Telegram <strong className="text-sky-300">@CSVC_DUE_bot</strong>, theo dõi tiến trình tiếp nhận và trích xuất báo cáo.
+            Hỗ trợ cán bộ khoa báo hỏng nhanh qua chatbot, tự động phát thông báo tới Bot Telegram <strong className="text-sky-300">{TELEGRAM_BOT_DISPLAY_NAME}</strong>, theo dõi tiến trình tiếp nhận và trích xuất báo cáo.
           </p>
         </div>
 
@@ -519,10 +518,10 @@ export const StaffChatbotPortal: React.FC<StaffChatbotPortalProps> = ({
             target="_blank"
             rel="noopener noreferrer"
             className="flex-1 md:flex-initial inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-600 to-blue-600 hover:from-sky-500 hover:to-blue-500 text-white px-4 py-2.5 text-xs font-bold shadow-lg shadow-sky-900/30 transition transform active:scale-95 border border-white/20"
-            title="Nhấn để mở kênh Bot Telegram CSVC @CSVC_DUE_bot"
+            title={`Nhấn để mở kênh Bot Telegram CSVC ${TELEGRAM_BOT_DISPLAY_NAME}`}
           >
             <Send className="h-4 w-4 text-sky-100" />
-            <span>Telegram Bot: @{TELEGRAM_BOT_USERNAME}</span>
+            <span>Telegram Bot: {TELEGRAM_BOT_DISPLAY_NAME}</span>
             <ExternalLink className="h-3.5 w-3.5 opacity-80" />
           </a>
 
@@ -623,7 +622,7 @@ export const StaffChatbotPortal: React.FC<StaffChatbotPortalProps> = ({
                     </span>
                   </h3>
                   <p className="text-[11px] text-sky-200 font-medium">
-                    Kênh tiếp nhận CSVC: Bot Telegram @{TELEGRAM_BOT_USERNAME}
+                    Kênh tiếp nhận CSVC: Bot Telegram {TELEGRAM_BOT_DISPLAY_NAME}
                   </p>
                 </div>
               </div>
@@ -716,7 +715,7 @@ export const StaffChatbotPortal: React.FC<StaffChatbotPortalProps> = ({
                             <span className="text-slate-500 font-medium">Kênh gửi tin:</span>
                             <span className="font-bold text-sky-800 bg-sky-100/80 px-2 py-0.5 rounded border border-sky-300 flex items-center gap-1">
                               <Send className="h-3 w-3 text-sky-600" />
-                              Telegram Bot @{TELEGRAM_BOT_USERNAME} (Tự động)
+                              Telegram Bot {TELEGRAM_BOT_DISPLAY_NAME} (Tự động)
                             </span>
                           </div>
                         </div>
@@ -868,7 +867,7 @@ export const StaffChatbotPortal: React.FC<StaffChatbotPortalProps> = ({
               </div>
 
               <div className="rounded-xl bg-white/10 p-3 backdrop-blur-sm border border-white/20 space-y-1 text-xs">
-                <p className="font-bold text-white text-lg font-mono tracking-wider">@{TELEGRAM_BOT_USERNAME}</p>
+                <p className="font-bold text-white text-lg tracking-wide">{TELEGRAM_BOT_DISPLAY_NAME}</p>
                 <p className="text-sky-100 text-[11px] leading-relaxed">
                   Kênh tiếp nhận chính thức qua Telegram Bot. Mọi sự cố cán bộ báo qua Chatbot sẽ được phát thông báo ngay lập tức!
                 </p>
@@ -938,7 +937,7 @@ export const StaffChatbotPortal: React.FC<StaffChatbotPortalProps> = ({
                   <Info className="h-3.5 w-3.5 text-blue-600" />
                   Quy trình tiếp nhận sự cố giảng đường:
                 </div>
-                <p>1. Cán bộ báo sự cố qua Chatbot hoặc nhắn Bot Telegram @{TELEGRAM_BOT_USERNAME}.</p>
+                <p>1. Cán bộ báo sự cố qua Chatbot hoặc nhắn Bot Telegram {TELEGRAM_BOT_DISPLAY_NAME}.</p>
                 <p>2. Kỹ thuật viên tiếp nhận, trạng thái chuyển sang <strong>Đang xử lý</strong>.</p>
                 <p>3. Khi hoàn tất, KTV cập nhật nội dung phản hồi. Cán bộ có thể xem và trích xuất báo cáo lưu trữ.</p>
               </div>
@@ -1121,7 +1120,7 @@ export const StaffChatbotPortal: React.FC<StaffChatbotPortalProps> = ({
                             <span>📍 <strong>{inc.room}</strong> ({inc.faculty})</span>
                             <span>👤 Báo bởi: <strong>{inc.reporterName}</strong></span>
                             <span>🕒 Báo lúc: {new Date(inc.reportedAt).toLocaleString('vi-VN')}</span>
-                            <span className="text-sky-700 font-medium">📲 Kênh: Telegram @{TELEGRAM_BOT_USERNAME}</span>
+                            <span className="text-sky-700 font-medium">📲 Kênh: Telegram {TELEGRAM_BOT_DISPLAY_NAME}</span>
                           </div>
 
                           <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-xs text-slate-700 mt-1">
@@ -1185,7 +1184,7 @@ export const StaffChatbotPortal: React.FC<StaffChatbotPortalProps> = ({
                                   🕒 {new Date(inc.reportedAt).toLocaleString('vi-VN')}
                                 </p>
                                 <p className="text-sky-700 text-[10px] font-semibold pt-1 border-t border-emerald-200/50">
-                                  Đã phát thông báo tới Telegram Bot @{TELEGRAM_BOT_USERNAME}
+                                  Đã phát thông báo tới Telegram Bot {TELEGRAM_BOT_DISPLAY_NAME}
                                 </p>
                               </div>
 
@@ -1242,18 +1241,31 @@ export const StaffChatbotPortal: React.FC<StaffChatbotPortalProps> = ({
                                 </div>
 
                                 {inc.status === 'resolved' ? (
-                                  <>
-                                    <p className="text-slate-700 text-[11px]">
-                                      Người xử lý: <strong>{inc.responderName || 'Kỹ thuật viên CSVC'}</strong>
-                                    </p>
-                                    <p className="text-slate-400 text-[10px]">
-                                      🕒 {inc.resolvedAt ? new Date(inc.resolvedAt).toLocaleString('vi-VN') : 'Đã xử lý'}
-                                    </p>
-                                    <div className="bg-white p-2.5 rounded border border-emerald-200 text-[11px] text-slate-800 font-medium">
-                                      <strong className="text-emerald-800 text-[10px] uppercase block mb-0.5">Nội dung phản hồi:</strong>
-                                      {inc.resolutionNotes || 'Đã khắc phục hoàn tất thiết bị hoạt động bình thường.'}
-                                    </div>
-                                  </>
+                                  (() => {
+                                    const acc = getIncidentAcceptanceInfo(inc);
+                                    const dur = inc.resolvedAt
+                                      ? formatDurationDetailed(acc.timestamp, inc.resolvedAt)
+                                      : '—';
+                                    return (
+                                      <>
+                                        <p className="text-slate-700 text-[11px]">
+                                          Người xử lý: <strong>{inc.responderName || 'Kỹ thuật viên CSVC'}</strong>
+                                        </p>
+                                        <p className="text-slate-400 text-[10px]">
+                                          🕒 {inc.resolvedAt ? new Date(inc.resolvedAt).toLocaleString('vi-VN') : 'Đã xử lý'}
+                                        </p>
+                                        {dur !== '—' && (
+                                          <p className="text-blue-700 text-[10px] font-semibold">
+                                            ⏱ {acc.source !== 'reported' ? 'TG tiếp nhận → hoàn thành' : 'TG xử lý'}: {dur}
+                                          </p>
+                                        )}
+                                        <div className="bg-white p-2.5 rounded border border-emerald-200 text-[11px] text-slate-800 font-medium">
+                                          <strong className="text-emerald-800 text-[10px] uppercase block mb-0.5">Nội dung phản hồi:</strong>
+                                          {inc.resolutionNotes || 'Đã khắc phục hoàn tất thiết bị hoạt động bình thường.'}
+                                        </div>
+                                      </>
+                                    );
+                                  })()
                                 ) : (
                                   <p className="text-slate-400 text-[11px] italic">
                                     Kỹ thuật viên đang trong quá trình khảo sát và sửa chữa. Kết quả phản hồi sẽ hiện tại đây.
@@ -1342,7 +1354,7 @@ export const StaffChatbotPortal: React.FC<StaffChatbotPortalProps> = ({
           <div>
             <p className="font-bold uppercase">BỘ PHẬN QUẢN TRỊ CƠ SỞ VẬT CHẤT</p>
             <p className="italic text-[10px]">(Ký và ghi rõ họ tên)</p>
-            <p className="mt-16 font-bold">Kênh Telegram: @{TELEGRAM_BOT_USERNAME}</p>
+            <p className="mt-16 font-bold">Kênh Telegram: {TELEGRAM_BOT_DISPLAY_NAME}</p>
           </div>
         </div>
       </div>

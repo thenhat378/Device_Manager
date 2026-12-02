@@ -20,7 +20,7 @@ import {
   AtSign
 } from 'lucide-react';
 import {
-  TELEGRAM_BOT_USERNAME,
+  TELEGRAM_BOT_DISPLAY_NAME,
   TELEGRAM_BOT_LINK,
   TelegramTeamMember,
   normalizeTelegramUsername
@@ -78,7 +78,7 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
     text: string;
   } | null>(null);
 
-  const botUsername = serverStatus?.botUsername || TELEGRAM_BOT_USERNAME;
+  const botDisplayName = TELEGRAM_BOT_DISPLAY_NAME;
 
   const fetchServerStatus = async () => {
     setLoadingStatus(true);
@@ -245,7 +245,7 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
       await fetchServerStatus();
       setStatusMessage({
         type: 'success',
-        text: `Đã lưu & đồng bộ cấu hình bot @${data.botUsername || botUsername} thành công! Chế độ tương tác 2 chiều đã sẵn sàng.`
+        text: `Đã lưu & đồng bộ cấu hình bot ${botDisplayName} thành công! Chế độ tương tác 2 chiều đã sẵn sàng.`
       });
     } catch (err: any) {
       setStatusMessage({ type: 'error', text: `Lỗi kết nối máy chủ: ${err.message}` });
@@ -269,14 +269,14 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
         setDetectedChats(data.chats);
         setStatusMessage({
           type: 'success',
-          text: `Đã phát hiện ${data.chats.length} cuộc trò chuyện/nhóm gần đây với @${botUsername}. Hãy bấm "Chọn & Lưu" bên dưới.`
+          text: `Đã phát hiện ${data.chats.length} cuộc trò chuyện/nhóm gần đây với ${botDisplayName}. Hãy bấm "Chọn & Lưu" bên dưới.`
         });
       } else if (!res.ok) {
         setStatusMessage({ type: 'error', text: data.error || 'Không thể quét Chat ID.' });
       } else {
         setStatusMessage({
           type: 'info',
-          text: `Chưa thấy tin nhắn mới. Hãy mở Telegram tìm @${botUsername}, nhấn START (hoặc thêm bot vào nhóm kỹ thuật và gửi 1 tin nhắn), sau đó bấm Quét Lại!`
+          text: `Chưa thấy tin nhắn mới. Hãy mở Telegram tìm ${botDisplayName}, nhấn START (hoặc thêm bot vào nhóm kỹ thuật và gửi 1 tin nhắn), sau đó bấm Quét Lại!`
         });
       }
     } catch (err: any) {
@@ -299,7 +299,7 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
       if (res.ok) {
         setStatusMessage({
           type: 'success',
-          text: `Đã kích hoạt Webhook 2 chiều (${data.webhookUrl}) cho bot @${botUsername}!`
+          text: `Đã kích hoạt Webhook 2 chiều (${data.webhookUrl}) cho bot ${botDisplayName}!`
         });
         await fetchServerStatus();
       } else {
@@ -370,7 +370,7 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
       if (res.ok) {
         setStatusMessage({
           type: 'success',
-          text: `Đã gửi tin nhắn báo hỏng mẫu kèm 2 nút [✅ Tiếp Nhận Xử Lý] và [🎉 Đã Khắc Phục Xong] tới @${botUsername}. Hãy bấm thử nút trên Telegram để kiểm tra!`
+          text: `Đã gửi tin nhắn báo hỏng mẫu kèm 2 nút [✅ Tiếp Nhận Xử Lý] và [🎉 Đã Khắc Phục Xong] tới ${botDisplayName}. Hãy bấm thử nút trên Telegram để kiểm tra!`
         });
       } else {
         setStatusMessage({ type: 'error', text: data.error || 'Không gửi được tin nhắn thử.' });
@@ -393,7 +393,7 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
             </div>
             <div>
               <h3 className="font-bold text-base flex items-center gap-2">
-                Cấu Hình Bot Telegram (@{botUsername})
+                Cấu Hình Bot Telegram ({botDisplayName})
                 <span className="text-[10px] uppercase font-semibold tracking-wider bg-sky-400/30 text-sky-100 px-2 py-0.5 rounded-full border border-sky-300/30">
                   Tương Tác 2 Chiều
                 </span>
@@ -480,11 +480,11 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
                         ? 'Đang kiểm tra kết nối máy chủ Telegram...'
                         : serverStatus?.tokenValid
                         ? chatId
-                          ? `Đã xác thực @${botUsername} • Chat ID: ${chatId}`
-                          : `Bot @${botUsername} đã xác thực — Cần chọn Chat ID nhận thông báo`
+                          ? `Đã xác thực ${botDisplayName} • Chat ID: ${chatId}`
+                          : `Bot ${botDisplayName} đã xác thực — Cần chọn Chat ID nhận thông báo`
                         : serverStatus?.tokenError
                         ? `Lỗi xác thực Bot Token (Unauthorized)`
-                        : `Chưa kích hoạt Bot Token cho @${botUsername}`}
+                        : `Chưa kích hoạt Bot Token cho ${botDisplayName}`}
                     </span>
                     {serverStatus?.tokenValid && serverStatus?.mode && serverStatus.mode !== 'idle' && (
                       <span className="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-bold uppercase">
@@ -501,7 +501,7 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
                       ? 'Bot Token đang được xác thực qua biến môi trường server (TELEGRAM_BOT_TOKEN).'
                       : serverStatus?.tokenSource === 'config'
                       ? 'Bot Token đã được xác thực và lưu trên máy chủ.'
-                      : 'Hãy dán Bot Token từ @BotFather vào ô phía dưới rồi bấm "Lưu Cấu Hình" để kích hoạt @CSVC_DUE_bot.'}
+                      : `Hãy dán Bot Token từ @BotFather vào ô phía dưới rồi bấm "Lưu Cấu Hình" để kích hoạt ${botDisplayName}.`}
                   </p>
                 </div>
               </div>
@@ -522,7 +522,7 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
                 <p className="text-[11px] text-slate-400 leading-relaxed">
                   Hệ thống tự động lắng nghe thao tác bấm <b>[✅ Tiếp Nhận Xử Lý]</b>,{' '}
                   <b>[🎉 Đã Khắc Phục Xong]</b> và lệnh quét QR phòng học từ bot{' '}
-                  <b className="text-sky-300">@{botUsername}</b> để đồng bộ tức thì về hệ thống DUE.
+                  <b className="text-sky-300">{botDisplayName}</b> để đồng bộ tức thì về hệ thống DUE.
                 </p>
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
@@ -560,7 +560,7 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow-xs transition"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
-                    <span>1. Mở bot @{botUsername} &amp; bấm START</span>
+                    <span>1. Mở bot {botDisplayName} &amp; bấm START</span>
                   </a>
 
                   <button
@@ -574,7 +574,7 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
                   </button>
                 </div>
                 <p className="text-[11px] text-slate-500">
-                  Mẹo: Bạn có thể gõ lệnh <code className="bg-slate-200 px-1 rounded">/id</code> trong cuộc trò chuyện hoặc nhóm có bot @{botUsername} để lấy Chat ID ngay lập tức.
+                  Mẹo: Bạn có thể gõ lệnh <code className="bg-slate-200 px-1 rounded">/id</code> trong cuộc trò chuyện hoặc nhóm có bot {botDisplayName} để lấy Chat ID ngay lập tức.
                 </p>
               </div>
 
@@ -643,7 +643,7 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
                     <label className="font-bold text-slate-700 flex items-center gap-1.5">
                       <ShieldCheck className="w-3.5 h-3.5 text-sky-600" />
                       <span>
-                        Cập nhật Bot Token (@{botUsername}) lên máy chủ{' '}
+                        Cập nhật Bot Token ({botDisplayName}) lên máy chủ{' '}
                         {serverStatus?.tokenConfigured ? '(đã có token, chỉ nhập nếu muốn đổi)' : '*'}:
                       </span>
                     </label>
@@ -688,7 +688,7 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
                 </h4>
                 <p className="text-[11px] text-indigo-800 leading-relaxed">
                   Danh sách kỹ thuật viên này hiển thị ngay dưới nút <b>[👤 Phân công tiếp nhận]</b> trên Telegram{' '}
-                  <b>@{botUsername}</b> và trên Web. Khi được chọn, bot sẽ tự tag <code>@username</code> để báo thẳng tới điện thoại người được giao.
+                  <b>{botDisplayName}</b> và trên Web. Khi được chọn, bot sẽ tự tag <code>@username</code> để báo thẳng tới điện thoại người được giao.
                 </p>
                 <p className="text-[11px] text-indigo-700">
                   💡 <b>Mẹo tự đăng ký:</b> Thành viên trong nhóm Telegram chỉ cần nhắn{' '}
@@ -922,7 +922,7 @@ Không kết nối được
             className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-bold text-xs transition flex items-center gap-1.5 shadow-xs"
           >
             <Send className="w-3.5 h-3.5" />
-            {testing ? 'Đang gửi thử...' : `Bắn Tin Mẫu Tới @${botUsername}`}
+            {testing ? 'Đang gửi thử...' : `Bắn Tin Mẫu Tới ${botDisplayName}`}
           </button>
 
           <button

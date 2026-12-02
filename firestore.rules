@@ -4,6 +4,36 @@ service cloud.firestore {
     // Helper functions
     function isSignedIn() { return request.auth != null; }
     function isAdmin() { return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
+    function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+    function incoming() { return request.resource.data; }
+
+    function isValidKnowledgeBaseEntry(data) {
+      return data.keys().hasAll([
+          'title', 'faultCategory', 'deviceCategory', 'symptoms',
+          'keywords', 'severityHint', 'solutionSteps', 'isActive',
+          'usageCount', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'faultCategory', 'deviceCategory', 'symptoms',
+          'keywords', 'severityHint', 'preferredTechnician', 'solutionSteps',
+          'sampleReport', 'isActive', 'usageCount', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 200
+        && data.faultCategory is string && data.faultCategory.size() >= 1 && data.faultCategory.size() <= 120
+        && data.deviceCategory is string && data.deviceCategory.size() >= 1 && data.deviceCategory.size() <= 120
+        && data.symptoms is string && data.symptoms.size() <= 1500
+        && data.keywords is list && data.keywords.size() <= 30
+        && (data.keywords.size() == 0 || data.keywords[0] is string)
+        && data.severityHint in ['low', 'medium', 'high', 'urgent']
+        && (!('preferredTechnician' in data) || (data.preferredTechnician is string && data.preferredTechnician.size() <= 120))
+        && data.solutionSteps is string && data.solutionSteps.size() >= 1 && data.solutionSteps.size() <= 3000
+        && (!('sampleReport' in data) || (data.sampleReport is string && data.sampleReport.size() <= 600))
+        && data.isActive is bool
+        && data.usageCount is int && data.usageCount >= 0
+        && data.createdBy is string && data.createdBy.size() <= 120
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
 
     // Default deny all
     match /{document=**} {
@@ -35,6 +65,15 @@ service cloud.firestore {
     }
     match /inventories/{docId} {
       allow read, write: if true;
+    }
+
+    // AI Knowledge Base collection (schema-validated)
+    match /ai_knowledge_base/{docId} {
+      allow list: if true;
+      allow get: if isValidId(docId);
+      allow create: if isValidId(docId) && isValidKnowledgeBaseEntry(incoming());
+      allow update: if isValidId(docId) && isValidKnowledgeBaseEntry(incoming());
+      allow delete: if isValidId(docId);
     }
 
     // Users collection

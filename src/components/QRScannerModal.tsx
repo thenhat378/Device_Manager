@@ -419,14 +419,19 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
         cleanSn = parsed.sn || parsed.serialNumber || parsed.id || parsed.code;
       }
     } catch {
-      // Plain text barcode/QR or formatted room template
-      const bracketMatch = rawText.match(/\[([A-Z0-9\-]+)\]/i);
-      if (bracketMatch && bracketMatch[1]) {
-        cleanSn = bracketMatch[1];
+      // Plain text barcode/QR or formatted room/device template
+      const snLineMatch = rawText.match(/^(?:Mã\s*(?:SN|Serial\s*Number)|SN)\s*:\s*([^\r\n]+)/im);
+      if (snLineMatch && snLineMatch[1]) {
+        cleanSn = snLineMatch[1].trim();
       } else {
-        const snMatch = rawText.match(/(?:SN:\s*|Mã Serial Number\s*:\s*|Mã SN\s*:\s*|Mã\s+SN\s*|Mã\s+Serial\s+Number\s*)([A-Z0-9\-]+)/i);
-        if (snMatch && snMatch[1]) {
-          cleanSn = snMatch[1];
+        const bracketMatch = rawText.match(/\[([A-Za-z0-9._\-\/]+)\]/i);
+        if (bracketMatch && bracketMatch[1]) {
+          cleanSn = bracketMatch[1];
+        } else {
+          const snMatch = rawText.match(/(?:SN:\s*|Mã Serial Number\s*:\s*|Mã SN\s*:\s*|Mã\s+SN\s*|Mã\s+Serial\s+Number\s*)([A-Za-z0-9._\-\/]+)/i);
+          if (snMatch && snMatch[1]) {
+            cleanSn = snMatch[1];
+          }
         }
       }
     }

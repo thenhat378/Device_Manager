@@ -19,9 +19,24 @@ export interface DeviceLocation {
   room: string;          // Phòng (e.g. Phòng A101, Lab 02)
 }
 
+export interface HardwareComponentLink {
+  cpu?: string;
+  ram?: string;
+  mainboard?: string;
+  storage?: string;
+  biosSerial?: string;
+  hostname?: string;
+  gpu?: string;
+  os?: string;
+  hardwareFingerprint?: string;
+  linkedAssetCode?: string;
+  collectionMethod?: 'probe_push' | 'clipboard_paste' | 'script_import' | 'browser_partial' | 'manual';
+  lastSyncedAt?: string;
+}
+
 export interface Device {
   id: string;
-  serialNumber: string;  // Mã SN thiết bị
+  serialNumber: string;  // Mã SN / Mã tài sản thiết bị
   name: string;          // Tên thiết bị
   category: DeviceCategory;
   location: DeviceLocation;
@@ -32,6 +47,8 @@ export interface Device {
   nextMaintenanceDate?: string; // Hạn bảo trì định kỳ tiếp theo (YYYY-MM-DD)
   notes?: string;
   specs?: string;        // Thông số kỹ thuật thiết bị
+  assignedUser?: string; // Người sử dụng thiết bị (Máy tính, Máy in, Máy scan...)
+  hardwareProfile?: HardwareComponentLink; // Cấu hình phần cứng máy tính liên kết với mã tài sản
   createdAt: string;
   updatedAt: string;
 }
@@ -74,6 +91,25 @@ export interface PartReplacementRecord {
 export type IncidentSeverity = 'low' | 'medium' | 'high' | 'urgent';
 export type IncidentStatus = 'open' | 'in_progress' | 'resolved';
 
+export type RepairHistoryAction =
+  | 'created'
+  | 'ai_analyzed'
+  | 'assigned'
+  | 'accepted'
+  | 'in_progress'
+  | 'part_replaced'
+  | 'resolved'
+  | 'note';
+
+export interface RepairHistoryEvent {
+  id: string;
+  timestamp: string;
+  action: RepairHistoryAction;
+  actor: string;
+  details: string;
+  status?: IncidentStatus;
+}
+
 export interface IncidentReport {
   id: string;
   deviceId: string;
@@ -85,7 +121,10 @@ export interface IncidentReport {
   room: string;
   severity: IncidentSeverity;
   status: IncidentStatus;
+  faultCondition?: string;
   description: string;
+  roomType?: 'classroom' | 'department';
+  assignedUser?: string;
   reportedAt: string;
   resolvedAt?: string;
   resolutionNotes?: string;
@@ -97,6 +136,101 @@ export interface IncidentReport {
   telegramSent?: boolean;
   telegramMessageId?: number;
   telegramChatId?: string;
+  // AI Triage, Technician Recommendation & Repair Lifecycle History
+  aiCategory?: string;
+  aiDetectedRoom?: string;
+  aiDetectedDevice?: string;
+  aiSeverityReason?: string;
+  aiConfidence?: number;
+  aiSuggestedSolution?: string;
+  matchedKbIds?: string[];
+  recommendedTechnician?: string;
+  recommendedTechnicianUsername?: string;
+  recommendationReason?: string;
+  repairHistory?: RepairHistoryEvent[];
+}
+
+export interface KnowledgeBaseEntry {
+  id: string;
+  title: string;
+  faultCategory: string;
+  deviceCategory: string;
+  symptoms: string;
+  keywords: string[];
+  severityHint: IncidentSeverity;
+  preferredTechnician?: string;
+  solutionSteps: string;
+  sampleReport?: string;
+  isActive: boolean;
+  usageCount: number;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiTechnicianSuggestion {
+  name: string;
+  username?: string;
+  telegramUserId?: string;
+  reason: string;
+  activeWorkload: number;
+  resolvedSimilarCount: number;
+  matchScore: number;
+}
+
+export interface AiIncidentAnalysisResult {
+  category: string;
+  detectedRoom: string;
+  detectedLectureHall: string;
+  detectedFaculty: string;
+  detectedDeviceId: string;
+  detectedDeviceName: string;
+  detectedDeviceSn: string;
+  severity: IncidentSeverity;
+  severityReason: string;
+  confidence: number;
+  summary: string;
+  suggestedSolution: string;
+  matchedKbIds: string[];
+  matchedKbTitles: string[];
+  recommendedTechnician: AiTechnicianSuggestion | null;
+  alternativeTechnicians: AiTechnicianSuggestion[];
+}
+
+export interface KnowledgeBaseDraft {
+  title: string;
+  faultCategory: string;
+  deviceCategory: string;
+  symptoms: string;
+  keywords: string[];
+  severityHint: IncidentSeverity;
+  preferredTechnician?: string;
+  solutionSteps: string;
+  sampleReport?: string;
+}
+
+export interface KbEvaluationItemResult {
+  kbId: string;
+  kbTitle: string;
+  sampleReport: string;
+  expectedCategory: string;
+  predictedCategory: string;
+  expectedSeverity: IncidentSeverity;
+  predictedSeverity: IncidentSeverity;
+  categoryMatched: boolean;
+  severityMatched: boolean;
+  kbGrounded: boolean;
+  confidence: number;
+}
+
+export interface KbEvaluationSummary {
+  totalTested: number;
+  categoryMatches: number;
+  severityMatches: number;
+  kbGroundMatches: number;
+  categoryAccuracy: number;
+  severityAccuracy: number;
+  results: KbEvaluationItemResult[];
 }
 
 export type { TelegramTeamMember } from './lib/telegramRoomQr';

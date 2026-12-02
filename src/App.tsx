@@ -15,7 +15,10 @@ import {
   ToastType,
   DeviceTransferRecord,
   DeviceInventoryRecord,
-  TelegramTeamMember
+  TelegramTeamMember,
+  KnowledgeBaseEntry,
+  AiIncidentAnalysisResult,
+  RepairHistoryEvent
 } from './types';
 import { db, auth } from './lib/firebase';
 import { 
@@ -26,14 +29,19 @@ import {
   updateDoc, 
   deleteDoc, 
   addDoc, 
+  getDocFromServer,
+  arrayUnion,
+  increment,
   query, 
   orderBy 
 } from 'firebase/firestore';
 import { handleFirestoreError, OperationType } from './lib/errorHandling';
+import { DEFAULT_KNOWLEDGE_BASE_ENTRIES } from './data/knowledgeBaseDefaults';
 import { Header } from './components/Header';
-import { Sidebar } from './components/Sidebar';
+import { Sidebar, AppTab } from './components/Sidebar';
 import { LoginForm } from './components/LoginForm';
 import { DeviceManagement } from './components/DeviceManagement';
+import { IncidentCenter } from './components/IncidentCenter';
 import { MaintenanceForm } from './components/MaintenanceForm';
 import { DeviceTransferManagement } from './components/DeviceTransferManagement';
 import { AnalyticsDashboard } from './components/AnalyticsDashboard';
@@ -51,6 +59,7 @@ import { TelegramConfigModal } from './components/TelegramConfigModal';
 import { StaffChatbotPortal } from './components/StaffChatbotPortal';
 import {
   TELEGRAM_BOT_USERNAME,
+  TELEGRAM_BOT_DISPLAY_NAME,
   parseScannedQrPayload,
   normalizeRoomName
 } from './lib/telegramRoomQr';
@@ -64,7 +73,7 @@ export default function App() {
       return null;
     }
   });
-  const [activeTab, setActiveTab] = useState<'devices' | 'maintenance' | 'transfers' | 'analytics' | 'users' | 'inventory'>('devices');
+  const [activeTab, setActiveTab] = useState<AppTab>('devices');
   const [isAdminProfileOpen, setIsAdminProfileOpen] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isChatbotOpen, setIsChatbotOpen] = useState(false);
@@ -90,6 +99,7 @@ export default function App() {
   const [incidents, setIncidents] = useState<IncidentReport[]>([]);
   const [transfers, setTransfers] = useState<DeviceTransferRecord[]>([]);
   const [inventories, setInventories] = useState<DeviceInventoryRecord[]>([]);
+  const [knowledgeBase, setKnowledgeBase] = useState<KnowledgeBaseEntry[]>([]);
   const [selectedTransferDeviceId, setSelectedTransferDeviceId] = useState<string | null>(null);
   const [selectedInventoryDevice, setSelectedInventoryDevice] = useState<Device | null>(null);
 
@@ -106,10 +116,11 @@ export default function App() {
   const [isBatchQRPrintOpen, setIsBatchQRPrintOpen] = useState(false);
   const [isRoomQRPrintOpen, setIsRoomQRPrintOpen] = useState(false);
 
-  // Public Classroom Barcode/QR Quick Chat Report Mode (zero login required)
+  // Public Classroom/Department Barcode/QR Quick Chat Report Mode (zero login required)
   const [publicReportRoom, setPublicReportRoom] = useState<{
     room: string;
     lectureHall: string;
+    roomType?: 'classroom' | 'department';
     initialCode?: string;
   } | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -122,21 +133,30 @@ export default function App() {
       params.get('serialNumber') ||
       params.get('deviceId');
     const quickParam = params.get('quickReport');
+    const typeParam = (params.get('type') || params.get('roomType') || '').trim().toLowerCase();
+    const roomType: 'classroom' | 'department' | undefined =
+      typeParam === 'dept' || typeParam === 'department' || typeParam === 'phongban'
+        ? 'department'
+        : typeParam === 'classroom' || typeParam === 'room' || typeParam === 'phonghoc'
+        ? 'classroom'
+        : undefined;
     if (roomParam) {
       return {
         room: roomParam.trim(),
-        lectureHall: (params.get('hall') || params.get('lectureHall') || '').trim()
+        lectureHall: (params.get('hall') || params.get('lectureHall') || '').trim(),
+        roomType
       };
     }
     if (scanParam) {
       return {
         room: '',
         lectureHall: '',
+        roomType,
         initialCode: scanParam.trim()
       };
     }
     if (quickParam === '1' || quickParam === 'true') {
-      return { room: '', lectureHall: '' };
+      return { room: '', lectureHall: '', roomType };
     }
     return null;
   });
@@ -339,6 +359,17 @@ export default function App() {
       (snapshot) => setInventories(snapshot.docs.map(d => ({ id: d.id, ...d.data() } as DeviceInventoryRecord))),
       (error) => handleFirestoreError(error, OperationType.LIST, 'inventories')
     );
+    const unsubKnowledgeBase = onSnapshot(collection(db, 'ai_knowledge_base'),
+      (snapshot) => setKnowledgeBase(snapshot.docs.map(d => ({ id: d.id, ...d.data() } as KnowledgeBaseEntry))),
+      (error) => handleFirestoreError(error, OperationType.LIST, 'ai_knowledge_base')
+    );
+
+    // Validate Firestore server connectivity on session boot
+    getDocFromServer(doc(db, 'settings', 'app_config')).catch((error) => {
+      if (error instanceof Error && error.message.includes('the client is offline')) {
+        console.error('Please check your Firebase configuration.');
+      }
+    });
 
     // Sync app_config (Telegram Chat ID & Team Members) across all sessions in real-time
     const unsubConfig = onSnapshot(doc(db, 'settings', 'app_config'), (snapshot) => {
@@ -363,6 +394,7 @@ export default function App() {
       unsubIncidents();
       unsubTransfers();
       unsubInventories();
+      unsubKnowledgeBase();
       unsubConfig();
     };
   }, [currentUser]);
@@ -374,9 +406,21 @@ export default function App() {
   }, [currentUser, activeTab]);
 
   const sanitizeForFirestore = <T extends Record<string, any>>(obj: T): T => {
-    return Object.fromEntries(
-      Object.entries(obj).filter(([_, v]) => v !== undefined)
-    ) as T;
+    const cleanValue = (val: any): any => {
+      if (val === undefined) return undefined;
+      if (Array.isArray(val)) {
+        return val.map(cleanValue).filter((item) => item !== undefined);
+      }
+      if (val && typeof val === 'object' && !(val instanceof Date)) {
+        return Object.fromEntries(
+          Object.entries(val)
+            .map(([k, v]) => [k, cleanValue(v)] as const)
+            .filter(([_, v]) => v !== undefined)
+        );
+      }
+      return val;
+    };
+    return cleanValue(obj) as T;
   };
 
   // Device Actions
@@ -439,6 +483,8 @@ export default function App() {
            warrantyUntil: item.warrantyUntil,
            supplier: item.supplier,
            nextMaintenanceDate: item.nextMaintenanceDate, specs: item.specs || '',
+           assignedUser: item.assignedUser || '',
+           ...(item.hardwareProfile ? { hardwareProfile: item.hardwareProfile } : {}),
            notes: item.notes
         };
         return addDoc(collection(db, 'devices'), sanitizeForFirestore(newRecord));
@@ -501,7 +547,7 @@ export default function App() {
     }
 
     try {
-      await updateDoc(doc(db, 'devices', id), { ...updates, updatedAt: new Date().toISOString() });
+      await updateDoc(doc(db, 'devices', id), sanitizeForFirestore({ ...updates, updatedAt: new Date().toISOString() }));
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `devices/${id}`);
     }
@@ -650,16 +696,33 @@ export default function App() {
   };
 
   // Incident Actions
-  const handleAddIncident = async (report: Omit<IncidentReport, 'id' | 'reportedAt' | 'status'>) => {
+  const handleAddIncident = async (
+    report: Omit<IncidentReport, 'id' | 'reportedAt' | 'status'>
+  ): Promise<string | void> => {
     const dev = devices.find(d => d.id === report.deviceId || (report.deviceSn && report.deviceSn !== 'N/A' && d.serialNumber === report.deviceSn));
     const nowIso = new Date().toISOString();
+
+    const initialHistory: RepairHistoryEvent[] =
+      Array.isArray(report.repairHistory) && report.repairHistory.length > 0
+        ? report.repairHistory
+        : [
+            {
+              id: `evt-${Date.now()}-created`,
+              timestamp: nowIso,
+              action: 'created',
+              actor: report.reporterName || currentUser?.name || 'Cán Bộ Khoa / Giảng Đường',
+              details: `Tạo phiếu báo sự cố cho ${report.deviceName} tại ${report.room}: ${report.description}`,
+              status: 'open'
+            }
+          ];
 
     const newReport: Omit<IncidentReport, 'id'> = {
       reportedAt: nowIso,
       status: 'open',
       ...report,
       lectureHall: report.lectureHall || dev?.location.lectureHall || '',
-      telegramBot: `@${TELEGRAM_BOT_USERNAME}`
+      telegramBot: `@${TELEGRAM_BOT_USERNAME}`,
+      repairHistory: initialHistory
     };
 
     addToast(
@@ -675,8 +738,20 @@ export default function App() {
         await updateDoc(doc(db, 'devices', dev.id), { status: 'damaged', updatedAt: nowIso });
       }
 
-      // Send formatted interactive Telegram alert to @CSVC_DUE_bot with real Firestore ID
+      if (Array.isArray(report.matchedKbIds) && report.matchedKbIds.length > 0) {
+        Promise.all(
+          report.matchedKbIds.map((kbId) =>
+            updateDoc(doc(db, 'ai_knowledge_base', kbId), {
+              usageCount: increment(1),
+              updatedAt: nowIso
+            }).catch(() => undefined)
+          )
+        );
+      }
+
+      // Send formatted interactive Telegram alert to @phongcsvc_bot with real Firestore ID
       await sendTelegramAlert({ ...newReport, id: docRef.id }, 'new');
+      return docRef.id;
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'incidents');
     }
@@ -711,7 +786,7 @@ export default function App() {
         if (resData.noChatId || !chatId || errMsg.includes('chat not found') || errMsg.includes('TELEGRAM_BOT_TOKEN')) {
           addToast(
             'Lưu Sự Cố Thành Công',
-            `Sự cố đã lưu vào hệ thống. Nhấn vào đây để cấu hình nhận thông báo qua bot @${TELEGRAM_BOT_USERNAME}.`,
+            `Sự cố đã lưu vào hệ thống. Nhấn vào đây để cấu hình nhận thông báo qua bot ${TELEGRAM_BOT_DISPLAY_NAME}.`,
             'info',
             incident?.deviceSn,
             () => setIsTelegramModalOpen(true)
@@ -737,7 +812,7 @@ export default function App() {
 
       addToast(
         `🚀 ${actionLabel} tới Telegram`,
-        `Thông báo đã đồng bộ tới bot @${TELEGRAM_BOT_USERNAME} (Chat ID: ${resData.sentToChatId || chatId}).`,
+        `Thông báo đã đồng bộ tới bot ${TELEGRAM_BOT_DISPLAY_NAME} (Chat ID: ${resData.sentToChatId || chatId}).`,
         'success',
         incident?.deviceSn
       );
@@ -756,12 +831,22 @@ export default function App() {
       : 'Kỹ thuật viên (Kỹ thuật DUE)';
     const finalNotes = (resolutionNotes || '').trim() || 'Đã kiểm tra và khắc phục sự cố, thiết bị hoạt động bình thường';
 
+    const resolvedEvent: RepairHistoryEvent = {
+      id: `evt-${Date.now()}-resolved`,
+      timestamp: nowIso,
+      action: 'resolved',
+      actor: resolverName,
+      details: finalNotes,
+      status: 'resolved'
+    };
+
     try {
       await updateDoc(doc(db, 'incidents', incidentId), {
         status: 'resolved',
         resolvedAt: nowIso,
         resolutionNotes: finalNotes,
-        responderName: resolverName
+        responderName: resolverName,
+        repairHistory: arrayUnion(resolvedEvent)
       });
 
       if (inc) {
@@ -806,13 +891,24 @@ export default function App() {
     const acceptedBy = currentUser?.name
       ? `${currentUser.name} (Kỹ thuật DUE)`
       : 'Kỹ thuật viên (Kỹ thuật DUE)';
+    const noteText = acceptanceNotes || 'Đã tiếp nhận yêu cầu và đang kiểm tra sửa chữa.';
+
+    const acceptedEvent: RepairHistoryEvent = {
+      id: `evt-${Date.now()}-accepted`,
+      timestamp: nowIso,
+      action: 'accepted',
+      actor: acceptedBy,
+      details: noteText,
+      status: 'in_progress'
+    };
 
     try {
       await updateDoc(doc(db, 'incidents', incidentId), {
         status: 'in_progress',
         acceptedBy,
         acceptedAt: nowIso,
-        acceptanceNotes: acceptanceNotes || 'Đã tiếp nhận yêu cầu và đang kiểm tra sửa chữa.'
+        acceptanceNotes: noteText,
+        repairHistory: arrayUnion(acceptedEvent)
       });
 
       if (inc) {
@@ -861,12 +957,22 @@ export default function App() {
     const acceptedBy = baseName.includes('(Kỹ thuật DUE)') ? baseName : `${baseName} (Kỹ thuật DUE)`;
     const acceptanceNotes = `Đã phân công cho ${acceptedBy}${cleanUser ? ` (@${cleanUser})` : ''} tiếp nhận xử lý`;
 
+    const assignedEvent: RepairHistoryEvent = {
+      id: `evt-${Date.now()}-assigned`,
+      timestamp: nowIso,
+      action: 'assigned',
+      actor: currentUser?.name || 'Quản trị viên DUE',
+      details: acceptanceNotes,
+      status: 'in_progress'
+    };
+
     try {
       await updateDoc(doc(db, 'incidents', incidentId), {
         status: 'in_progress',
         acceptedBy,
         acceptedAt: nowIso,
-        acceptanceNotes
+        acceptanceNotes,
+        repairHistory: arrayUnion(assignedEvent)
       });
 
       addToast(
@@ -910,7 +1016,7 @@ export default function App() {
         if (resData.noChatId || !chatId || errMsg.includes('chat not found') || errMsg.includes('TELEGRAM_BOT_TOKEN')) {
           addToast(
             'Đã Phân Công Trên Hệ Thống',
-            `Phiếu đã cập nhật phân công. Nhấn vào đây để cấu hình gửi thông báo tới @${TELEGRAM_BOT_USERNAME}.`,
+            `Phiếu đã cập nhật phân công. Nhấn vào đây để cấu hình gửi thông báo tới ${TELEGRAM_BOT_DISPLAY_NAME}.`,
             'info',
             inc?.deviceSn,
             () => setIsTelegramModalOpen(true)
@@ -929,12 +1035,220 @@ export default function App() {
 
       addToast(
         '📣 Đã Đồng Bộ Phân Công Sang Telegram',
-        `Bot @${TELEGRAM_BOT_USERNAME} đã cập nhật trạng thái & gửi tin nhắn báo tới ${cleanUser ? `@${cleanUser}` : baseName}.`,
+        `Bot ${TELEGRAM_BOT_DISPLAY_NAME} đã cập nhật trạng thái & gửi tin nhắn báo tới ${cleanUser ? `@${cleanUser}` : baseName}.`,
         'success',
         inc?.deviceSn
       );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `incidents/${incidentId}`);
+    }
+  };
+
+  const handleUpdateIncidentAi = async (incidentId: string, analysis: AiIncidentAnalysisResult) => {
+    const nowIso = new Date().toISOString();
+    const aiEvent: RepairHistoryEvent = {
+      id: `evt-${Date.now()}-ai`,
+      timestamp: nowIso,
+      action: 'ai_analyzed',
+      actor: 'Hệ thống AI DUE',
+      details: `Phân loại: ${analysis.category} (${analysis.confidence}%) · Mức độ: ${analysis.severity}${
+        analysis.recommendedTechnician ? ` · Đề xuất KTV: ${analysis.recommendedTechnician.name}` : ''
+      }`
+    };
+
+    try {
+      await updateDoc(
+        doc(db, 'incidents', incidentId),
+        sanitizeForFirestore({
+          aiCategory: analysis.category,
+          aiDetectedRoom: analysis.detectedRoom,
+          aiDetectedDevice: analysis.detectedDeviceName,
+          aiSeverityReason: analysis.severityReason,
+          aiConfidence: analysis.confidence,
+          aiSuggestedSolution: analysis.suggestedSolution,
+          matchedKbIds: analysis.matchedKbIds,
+          recommendedTechnician: analysis.recommendedTechnician?.name,
+          recommendedTechnicianUsername: analysis.recommendedTechnician?.username,
+          recommendationReason: analysis.recommendedTechnician?.reason,
+          repairHistory: arrayUnion(aiEvent)
+        })
+      );
+
+      if (analysis.matchedKbIds.length > 0) {
+        Promise.all(
+          analysis.matchedKbIds.map((kbId) =>
+            updateDoc(doc(db, 'ai_knowledge_base', kbId), {
+              usageCount: increment(1),
+              updatedAt: nowIso
+            }).catch(() => undefined)
+          )
+        );
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `incidents/${incidentId}`);
+    }
+  };
+
+  // Knowledge Base CRUD & Training Actions (#6)
+  const buildValidKbPayload = (
+    entry: Omit<KnowledgeBaseEntry, 'id' | 'createdAt' | 'updatedAt' | 'usageCount'>,
+    opts?: { usageCount?: number; createdAt?: string; updatedAt?: string; createdBy?: string }
+  ) => {
+    const nowIso = new Date().toISOString();
+    const title = (entry.title || 'Quy tắc tri thức AI').trim().slice(0, 200);
+    const safeTitle = title.length >= 2 ? title : `${title} DUE`.trim();
+    const faultCategory = (entry.faultCategory || 'Khác').trim().slice(0, 120) || 'Khác';
+    const deviceCategory = (entry.deviceCategory || 'Thiết bị phòng học').trim().slice(0, 120) || 'Thiết bị phòng học';
+    const symptoms = (entry.symptoms || '').trim().slice(0, 1500);
+    const keywords = (Array.isArray(entry.keywords) ? entry.keywords : [])
+      .map((k) => String(k || '').trim())
+      .filter(Boolean)
+      .slice(0, 30);
+    const validSev = ['low', 'medium', 'high', 'urgent'];
+    const severityHint = validSev.includes(entry.severityHint) ? entry.severityHint : 'medium';
+    const preferredTechnician = (entry.preferredTechnician || '').trim().slice(0, 120) || undefined;
+    const solutionSteps =
+      (entry.solutionSteps || '').trim().slice(0, 3000) ||
+      'Kiểm tra nguồn điện, dây kết nối và thiết bị tại hiện trường.';
+    const sampleReport = (entry.sampleReport || '').trim().slice(0, 600) || undefined;
+
+    return sanitizeForFirestore({
+      title: safeTitle,
+      faultCategory,
+      deviceCategory,
+      symptoms,
+      keywords,
+      severityHint,
+      preferredTechnician,
+      solutionSteps,
+      sampleReport,
+      isActive: entry.isActive !== false,
+      usageCount: Math.max(0, Math.floor(Number(opts?.usageCount ?? 0) || 0)),
+      createdBy: (opts?.createdBy || entry.createdBy || currentUser?.name || 'Quản trị viên DUE').slice(0, 120),
+      createdAt: (opts?.createdAt || nowIso).slice(0, 64),
+      updatedAt: (opts?.updatedAt || nowIso).slice(0, 64)
+    });
+  };
+
+  const handleAddKbEntry = async (
+    entry: Omit<KnowledgeBaseEntry, 'id' | 'createdAt' | 'updatedAt' | 'usageCount'>
+  ) => {
+    const payload = buildValidKbPayload(entry);
+    try {
+      await addDoc(collection(db, 'ai_knowledge_base'), payload);
+      addToast('Đã lưu tri thức AI', `Đã thêm quy tắc "${payload.title}" vào Kho Tri Thức.`, 'success');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'ai_knowledge_base');
+    }
+  };
+
+  const handleUpdateKbEntry = async (id: string, updates: Partial<KnowledgeBaseEntry>) => {
+    const nowIso = new Date().toISOString();
+    const existing = knowledgeBase.find((k) => k.id === id);
+    if (!existing) return;
+
+    const merged = buildValidKbPayload(
+      {
+        title: updates.title ?? existing.title,
+        faultCategory: updates.faultCategory ?? existing.faultCategory,
+        deviceCategory: updates.deviceCategory ?? existing.deviceCategory,
+        symptoms: updates.symptoms ?? existing.symptoms,
+        keywords: updates.keywords ?? existing.keywords,
+        severityHint: updates.severityHint ?? existing.severityHint,
+        preferredTechnician:
+          updates.preferredTechnician !== undefined
+            ? updates.preferredTechnician
+            : existing.preferredTechnician,
+        solutionSteps: updates.solutionSteps ?? existing.solutionSteps,
+        sampleReport:
+          updates.sampleReport !== undefined ? updates.sampleReport : existing.sampleReport,
+        isActive: updates.isActive ?? existing.isActive,
+        createdBy: existing.createdBy
+      },
+      {
+        usageCount: updates.usageCount ?? existing.usageCount ?? 0,
+        createdBy: existing.createdBy || 'Quản trị viên DUE',
+        createdAt: existing.createdAt || nowIso,
+        updatedAt: nowIso
+      }
+    );
+
+    try {
+      await setDoc(doc(db, 'ai_knowledge_base', id), merged);
+      addToast('Đã cập nhật tri thức AI', `Đã cập nhật quy tắc "${merged.title}".`, 'success');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `ai_knowledge_base/${id}`);
+    }
+  };
+
+  const handleDeleteKbEntry = async (id: string) => {
+    try {
+      await deleteDoc(doc(db, 'ai_knowledge_base', id));
+      addToast('Đã xóa tri thức', 'Đã xóa mục khỏi Kho Tri Thức AI.', 'info');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `ai_knowledge_base/${id}`);
+    }
+  };
+
+  const handleSeedDefaultKb = async (): Promise<number> => {
+    const existingTitles = new Set(knowledgeBase.map((k) => k.title.trim().toLowerCase()));
+    const toInsert = DEFAULT_KNOWLEDGE_BASE_ENTRIES.filter(
+      (item) => !existingTitles.has(item.title.trim().toLowerCase())
+    );
+    if (toInsert.length === 0) {
+      addToast(
+        'Kho tri thức đã đầy đủ',
+        `Tất cả ${DEFAULT_KNOWLEDGE_BASE_ENTRIES.length} bộ tri thức mẫu DUE đã có sẵn.`,
+        'info'
+      );
+      return 0;
+    }
+
+    try {
+      await Promise.all(
+        toInsert.map((item) =>
+          addDoc(collection(db, 'ai_knowledge_base'), buildValidKbPayload(item))
+        )
+      );
+      addToast(
+        'Đã nạp Kho Tri Thức mẫu',
+        `Đã thêm ${toInsert.length} quy tắc huấn luyện AI vào Firebase.`,
+        'success'
+      );
+      return toInsert.length;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'ai_knowledge_base');
+      return 0;
+    }
+  };
+
+  const handleImportKbEntries = async (
+    entries: Array<Omit<KnowledgeBaseEntry, 'id' | 'createdAt' | 'updatedAt' | 'usageCount'>>
+  ): Promise<number> => {
+    const existingTitles = new Set(knowledgeBase.map((k) => k.title.trim().toLowerCase()));
+    const toInsert = entries.filter(
+      (item) => item.title && item.title.trim().length >= 2 && !existingTitles.has(item.title.trim().toLowerCase())
+    );
+    if (toInsert.length === 0) {
+      addToast('Không có quy tắc mới', 'Các quy tắc trong tệp nhập đều đã tồn tại hoặc thiếu tiêu đề.', 'info');
+      return 0;
+    }
+
+    try {
+      await Promise.all(
+        toInsert.map((item) =>
+          addDoc(collection(db, 'ai_knowledge_base'), buildValidKbPayload(item))
+        )
+      );
+      addToast(
+        'Nhập Kho Tri Thức thành công',
+        `Đã đồng bộ ${toInsert.length} quy tắc tri thức mới lên Firebase.`,
+        'success'
+      );
+      return toInsert.length;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'ai_knowledge_base');
+      return 0;
     }
   };
 
@@ -958,6 +1272,7 @@ export default function App() {
       <PublicRoomReportView
         room={publicReportRoom.room}
         lectureHall={publicReportRoom.lectureHall}
+        roomType={publicReportRoom.roomType}
         initialCode={publicReportRoom.initialCode}
         onExitToApp={() => {
           setPublicReportRoom(null);
@@ -1080,6 +1395,36 @@ export default function App() {
                   setSelectedTransferDeviceId(device.id);
                   setActiveTab('transfers');
                 }}
+              />
+            )}
+
+            {(activeTab === 'incidents' || activeTab === 'knowledge_base') && (
+              <IncidentCenter
+                devices={devices}
+                incidents={incidents}
+                inspections={inspections}
+                replacements={replacements}
+                knowledgeBase={knowledgeBase}
+                telegramTeamMembers={telegramTeamMembers}
+                currentUser={currentUser}
+                forcedSubTab={activeTab === 'knowledge_base' ? 'knowledge_base' : undefined}
+                onSubTabChange={(nextSubTab) => {
+                  if (nextSubTab === 'knowledge_base' && activeTab !== 'knowledge_base') {
+                    setActiveTab('knowledge_base');
+                  } else if (nextSubTab !== 'knowledge_base' && activeTab === 'knowledge_base') {
+                    setActiveTab('incidents');
+                  }
+                }}
+                onAddIncident={handleAddIncident}
+                onAcceptIncident={handleAcceptIncident}
+                onAssignIncident={handleAssignIncident}
+                onResolveIncident={handleResolveIncident}
+                onUpdateIncidentAi={handleUpdateIncidentAi}
+                onAddKbEntry={handleAddKbEntry}
+                onUpdateKbEntry={handleUpdateKbEntry}
+                onDeleteKbEntry={handleDeleteKbEntry}
+                onSeedDefaultKb={handleSeedDefaultKb}
+                onImportKbEntries={handleImportKbEntries}
               />
             )}
 
@@ -1233,7 +1578,7 @@ export default function App() {
           setTelegramChatId(newChatId);
           addToast(
             '✅ Đã Kết Nối Telegram',
-            `Đã lưu Chat ID [${newChatId}] thành công. Mọi sự cố phòng học sẽ gửi tức thì tới @${TELEGRAM_BOT_USERNAME}!`,
+            `Đã lưu Chat ID [${newChatId}] thành công. Mọi sự cố phòng học sẽ gửi tức thì tới ${TELEGRAM_BOT_DISPLAY_NAME}!`,
             'success'
           );
         }}

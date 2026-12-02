@@ -8,6 +8,11 @@ import { initializeApp } from 'firebase/app';
 import { getFirestore, doc, updateDoc, collection, getDocs, query, where } from 'firebase/firestore';
 import fs from 'fs';
 import { createTelegramBotService } from './src/server/telegramBotService.ts';
+import { registerAiTriageRoutes } from './src/server/aiTriageService.ts';
+import {
+  computeHardwareFingerprint,
+  buildWindowsProbePs1File
+} from './src/lib/pcHardwareProbe.ts';
 import { 
   Device, 
   InspectionRecord, 
@@ -467,7 +472,7 @@ Hãy trả về kết quả dưới định dạng YAML với các trường c�
 Không cần viết bất kỳ phần giải thích nào khác ngoài chuỗi YAML đó. Không cần bọc trong markdown code block, chỉ trả về chuỗi YAML thô.`;
 
       const response = await aiClient.models.generateContent({
-        model: "gemini-3.6-flash",
+        model: "gemini-4-hydrogen",
         contents: prompt,
       });
 
@@ -693,10 +698,13 @@ do_khan_cap: "Chưa xác định"`;
     }
   });
 
-  // Direct 2-Way Telegram Bot (@CSVC_DUE_bot) & Classroom QR Reporting Routes
+  // Direct 2-Way Telegram Bot (@phongcsvc_bot) & Classroom QR Reporting Routes
   const telegramBot = createTelegramBotService(() => dbFirestore);
   telegramBot.registerRoutes(app);
   telegramBot.start();
+
+  // AI Fault Classification, Room/Device/Severity Detection, KB Grounding & Technician Recommendation
+  registerAiTriageRoutes(app, () => dbFirestore);
 
   app.put('/api/incidents/:id', async (req, res) => {
     try {
@@ -951,6 +959,132 @@ do_khan_cap: "Chưa xác định"`;
   });
 
 
+
+  // --- DESKTOP PC HARDWARE PROBE & AUTO-LINKING ---
+  interface HardwareProbeEntry {
+    probeCode: string;
+    receivedAt: string;
+    expiresAt: number;
+    payload: {
+      cpu: string;
+      ram: string;
+      mainboard: string;
+      storage: string;
+      biosSerial: string;
+      hostname: string;
+      gpu: string;
+      os: string;
+      hardwareFingerprint: string;
+      collectionMethod: 'probe_push';
+      lastSyncedAt: string;
+    };
+  }
+  const hardwareProbeStore = new Map<string, HardwareProbeEntry>();
+
+  const pruneExpiredProbes = () => {
+    const now = Date.now();
+    for (const [key, entry] of hardwareProbeStore.entries()) {
+      if (entry.expiresAt <= now) hardwareProbeStore.delete(key);
+    }
+  };
+
+  app.post('/api/devices/hardware-probe', (req, res) => {
+    try {
+      pruneExpiredProbes();
+      const body = req.body || {};
+      const probeCode = String(body.probeCode || '').trim().toUpperCase();
+      if (!probeCode || probeCode.length > 32) {
+        return res.status(400).json({ error: 'Thiếu hoặc sai định dạng probeCode.' });
+      }
+
+      const cleanStr = (v: unknown, maxLen = 240) =>
+        typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, maxLen) : '';
+
+      const cpu = cleanStr(body.cpu);
+      const ram = cleanStr(body.ram);
+      const mainboard = cleanStr(body.mainboard);
+      const storage = cleanStr(body.storage, 400);
+      const biosSerial = cleanStr(body.biosSerial || body.serial, 120);
+      const hostname = cleanStr(body.hostname || body.computerName, 120);
+      const gpu = cleanStr(body.gpu);
+      const os = cleanStr(body.os);
+      const nowIso = new Date().toISOString();
+
+      const hardwareFingerprint = computeHardwareFingerprint({
+        biosSerial,
+        mainboard,
+        hostname,
+        cpu
+      });
+
+      const entry: HardwareProbeEntry = {
+        probeCode,
+        receivedAt: nowIso,
+        expiresAt: Date.now() + 20 * 60 * 1000,
+        payload: {
+          cpu,
+          ram,
+          mainboard,
+          storage,
+          biosSerial,
+          hostname,
+          gpu,
+          os,
+          hardwareFingerprint,
+          collectionMethod: 'probe_push',
+          lastSyncedAt: nowIso
+        }
+      };
+
+      hardwareProbeStore.set(probeCode, entry);
+      return res.json({ success: true, probeCode, receivedAt: nowIso, payload: entry.payload });
+    } catch (err: any) {
+      console.error('Hardware probe POST error:', err);
+      return res.status(500).json({ error: err?.message || 'Lỗi tiếp nhận cấu hình phần cứng.' });
+    }
+  });
+
+  app.get('/api/devices/hardware-probe/:probeCode', (req, res) => {
+    pruneExpiredProbes();
+    const code = String(req.params.probeCode || '').trim().toUpperCase();
+    const entry = hardwareProbeStore.get(code);
+    if (!entry) {
+      return res.json({ found: false });
+    }
+    return res.json({
+      found: true,
+      probeCode: entry.probeCode,
+      receivedAt: entry.receivedAt,
+      payload: entry.payload
+    });
+  });
+
+  app.get('/api/devices/probe-script.ps1', (req, res) => {
+    const code = String(req.query.code || 'PC-AUTO').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+    const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'https';
+    const host = (req.headers['x-forwarded-host'] as string) || req.get('host') || 'localhost:3000';
+    const origin = `${proto}://${host}`;
+    const ps1 = buildWindowsProbePs1File({ probeCode: code, serverOrigin: origin });
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="due-pc-probe-${code}.ps1"`);
+    return res.send(ps1);
+  });
+
+  // Ensure unmatched /api/* routes always return JSON 404 instead of SPA index.html (HTTP 200)
+  app.all('/api/*', (req, res) => {
+    res.status(404).json({
+      error: `API endpoint không tồn tại: ${req.method} ${req.originalUrl}`
+    });
+  });
+
+  // Ensure API middleware/JSON parse errors always return JSON rather than HTML
+  app.use('/api', (err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (!err) return next();
+    const status = typeof err.status === 'number' ? err.status : 500;
+    res.status(status).json({
+      error: err.message || 'Lỗi xử lý yêu cầu API trên máy chủ.'
+    });
+  });
 
   // Serve Vite in development or static files in production
   if (process.env.NODE_ENV !== 'production') {

@@ -9,6 +9,7 @@ import { formatDate } from '../utils';
 import { LECTURE_HALLS } from '../data/mockData';
 import {
   TELEGRAM_BOT_USERNAME,
+  TELEGRAM_BOT_DISPLAY_NAME,
   TELEGRAM_BOT_LINK,
   STANDARD_ROOM_EQUIPMENT,
   TelegramTeamMember,
@@ -20,6 +21,7 @@ import {
   normalizeRoomName,
   normalizeTelegramUsername,
 } from '../lib/telegramRoomQr';
+import { formatDurationDetailed, getIncidentAcceptanceInfo } from '../lib/incidentTime';
 import { 
   Wrench, 
   ClipboardCheck, 
@@ -218,22 +220,13 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
      deviceId: '',
      deviceSn: '',
      deviceName: '',
-     reporterName: currentUser?.name || 'Cán Bộ Khoa / Giảng Đường',
+     reporterName: '',
      faculty: 'Khoa Công nghệ Thông tin',
      lectureHall: LECTURE_HALLS[0] || 'Giảng đường Khu A',
      room: 'Phòng A101',
      severity: 'medium' as 'low' | 'medium' | 'high' | 'urgent',
      description: ''
    });
- 
-   useEffect(() => {
-     if (currentUser) {
-       setIncidentForm(prev => ({
-         ...prev,
-         reporterName: currentUser.name
-       }));
-     }
-   }, [currentUser]);
 
   // n8n Webhook & Telegram Integration State
   const [n8nWebhookUrl, setN8nWebhookUrl] = useState<string>(
@@ -242,7 +235,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
   const [n8nTesting, setN8nTesting] = useState(false);
   const [n8nTestResult, setN8nTestResult] = useState<string | null>(null);
 
-  // Telegram Bot (@CSVC_DUE_bot) Integration State (Token managed server-side)
+  // Telegram Bot (@phongcsvc_bot) Integration State (Token managed server-side)
   const [telegramChatId, setTelegramChatId] = useState<string>(
     localStorage.getItem('DUE_TELEGRAM_CHAT_ID') || ''
   );
@@ -433,14 +426,14 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
             faculty: 'Phòng Tổ chức - Hành chính',
             severity: 'low',
             reporterName: currentUser?.name || 'Cán Bộ Khoa / Giảng Đường',
-            description: 'Kiểm tra kết nối 2 chiều với Telegram Bot @' + TELEGRAM_BOT_USERNAME,
+            description: 'Kiểm tra kết nối 2 chiều với Telegram Bot ' + TELEGRAM_BOT_DISPLAY_NAME,
           },
           eventType: 'new',
         })
       });
       const data = await res.json();
       if (res.ok) {
-        setTelegramTestResult(`✅ Đã gửi tin nhắn cảnh báo thử nghiệm (kèm nút Tiếp nhận & Đã khắc phục) đến @${TELEGRAM_BOT_USERNAME}!`);
+        setTelegramTestResult(`✅ Đã gửi tin nhắn cảnh báo thử nghiệm (kèm nút Tiếp nhận & Đã khắc phục) đến ${TELEGRAM_BOT_DISPLAY_NAME}!`);
       } else {
         setTelegramTestResult(`⚠️ Lỗi: ${data.error || 'Không thể gửi tin nhắn qua Telegram. Hãy kiểm tra Bot Token trong Cấu hình Bot Telegram.'}`);
       }
@@ -462,7 +455,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
       });
       const data = await res.json();
       if (res.ok) {
-        setTelegramTestResult(`✅ Đã giải phóng Webhook và bật chế độ lắng nghe 2 chiều cho @${TELEGRAM_BOT_USERNAME}. Hãy gửi /id hoặc /start cho bot rồi bấm "Tự động quét Chat ID".`);
+        setTelegramTestResult(`✅ Đã giải phóng Webhook và bật chế độ lắng nghe 2 chiều cho ${TELEGRAM_BOT_DISPLAY_NAME}. Hãy gửi /id hoặc /start cho bot rồi bấm "Tự động quét Chat ID".`);
         fetchTelegramStatus();
       } else {
         setTelegramTestResult(`⚠️ Không thể reset: ${data.error}`);
@@ -511,9 +504,9 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
           console.warn('Auto save chatId error:', dbErr);
         }
 
-        setTelegramTestResult(`✅ Đã quét & tự động lưu Chat ID [${firstChat.id}] (${firstChat.name || firstChat.type})! Hệ thống đã kết nối với @${TELEGRAM_BOT_USERNAME}.`);
+        setTelegramTestResult(`✅ Đã quét & tự động lưu Chat ID [${firstChat.id}] (${firstChat.name || firstChat.type})! Hệ thống đã kết nối với ${TELEGRAM_BOT_DISPLAY_NAME}.`);
       } else {
-        const msg = data.error || `⚠️ Không tìm thấy tin nhắn mới. Hãy mở @${TELEGRAM_BOT_USERNAME} trên Telegram, bấm Start hoặc gửi /id trong nhóm kỹ thuật rồi nhấn lại nút quét.`;
+        const msg = data.error || `⚠️ Không tìm thấy tin nhắn mới. Hãy mở ${TELEGRAM_BOT_DISPLAY_NAME} trên Telegram, bấm Start hoặc gửi /id trong nhóm kỹ thuật rồi nhấn lại nút quét.`;
         setTelegramTestResult(msg);
       }
     } catch (err: any) {
@@ -664,7 +657,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
     const hallLabel = escapePrintHtml(selectedAdminHall || 'Trường ĐH Kinh tế - ĐH Đà Nẵng');
     const channelLabel =
       adminQrMode === 'telegram'
-        ? `Quét mở Telegram @${TELEGRAM_BOT_USERNAME}`
+        ? `Quét mở Telegram ${TELEGRAM_BOT_DISPLAY_NAME}`
         : 'Quét mở Trang Báo Hỏng Nhanh DUE';
 
     const iframe = document.createElement('iframe');
@@ -727,7 +720,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
             <div class="instructions">
               <strong>Hướng dẫn báo hỏng nhanh (30 giây):</strong><br/>
               1. Mở Camera điện thoại hoặc Telegram, quét mã QR tại <strong>${roomLabel} - ${hallLabel}</strong>.<br/>
-              2. Bấm <strong>Start</strong> trên bot <strong>@${TELEGRAM_BOT_USERNAME}</strong> — hệ thống tự nhận diện phòng & giảng đường.<br/>
+              2. Bấm <strong>Start</strong> trên bot <strong>${TELEGRAM_BOT_DISPLAY_NAME}</strong> — hệ thống tự nhận diện phòng & giảng đường.<br/>
               3. Chọn thiết bị gặp sự cố (Máy chiếu, HDMI, VGA, Điều hoà, Âm thanh, Điện...) và mô tả lỗi.<br/>
               4. Bộ phận Kỹ thuật DUE sẽ tiếp nhận và phản hồi trạng thái xử lý tức thì!
             </div>
@@ -1043,9 +1036,9 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
 
     setIncidentFeedback({
       type: 'success',
-      text: `Đã ghi nhận báo cáo sự cố tại ${formatRoomLocation(incidentData.room, incidentData.lectureHall, incidentData.faculty)} và đồng bộ tới @${TELEGRAM_BOT_USERNAME}.`
+      text: `Đã ghi nhận báo cáo sự cố tại ${formatRoomLocation(incidentData.room, incidentData.lectureHall, incidentData.faculty)} và đồng bộ tới ${TELEGRAM_BOT_DISPLAY_NAME}.`
     });
-    setIncidentForm(prev => ({ ...prev, description: '' }));
+    setIncidentForm(prev => ({ ...prev, description: '', reporterName: '' }));
   };
 
   const handleExportExcel = () => {
@@ -1867,7 +1860,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                     <div>
                       <h4 className="font-bold text-slate-900 text-xs">Cấu hình Kênh Thông Báo Sự Cố DUE</h4>
                       <p className="text-[11px] text-slate-500">
-                        Đồng bộ 2 chiều qua Telegram Bot @{TELEGRAM_BOT_USERNAME} • Webhook • Thiết bị di động
+                        Đồng bộ 2 chiều qua Telegram Bot {TELEGRAM_BOT_DISPLAY_NAME} • Webhook • Thiết bị di động
                       </p>
                     </div>
                   </div>
@@ -1880,7 +1873,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                         configTab === 'telegram' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      🤖 @{TELEGRAM_BOT_USERNAME}
+                      🤖 {TELEGRAM_BOT_DISPLAY_NAME}
                     </button>
                     <button
                       type="button"
@@ -1911,8 +1904,8 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                           <span className={`h-2.5 w-2.5 rounded-full ${telegramServerStatus.hasToken ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
                           <span className="font-bold">
                             {telegramServerStatus.hasToken
-                              ? `Bot @${TELEGRAM_BOT_USERNAME} đã sẵn sàng (${telegramServerStatus.webhookUrl ? 'Webhook' : telegramServerStatus.pollingActive ? 'Polling 2 chiều' : 'Đã nạp Token'})`
-                              : `Chưa cấu hình Bot Token trên máy chủ cho @${TELEGRAM_BOT_USERNAME}`}
+                              ? `Bot ${TELEGRAM_BOT_DISPLAY_NAME} đã sẵn sàng (${telegramServerStatus.webhookUrl ? 'Webhook' : telegramServerStatus.pollingActive ? 'Polling 2 chiều' : 'Đã nạp Token'})`
+                              : `Chưa cấu hình Bot Token trên máy chủ cho ${TELEGRAM_BOT_DISPLAY_NAME}`}
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
@@ -1932,13 +1925,13 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                             rel="noopener noreferrer" 
                             className="inline-flex items-center gap-1 text-sky-700 hover:text-sky-900 font-bold underline text-[11px]"
                           >
-                            Mở @{TELEGRAM_BOT_USERNAME}
+                            Mở {TELEGRAM_BOT_DISPLAY_NAME}
                             <ExternalLink className="h-3 w-3" />
                           </a>
                         </div>
                       </div>
                       <p className="text-[10px] text-sky-900/80 leading-relaxed">
-                        1. Thêm <b>@{TELEGRAM_BOT_USERNAME}</b> vào nhóm Kỹ thuật CSVC (hoặc nhắn <code>/start</code> / <code>/id</code> cho bot).<br/>
+                        1. Thêm <b>{TELEGRAM_BOT_DISPLAY_NAME}</b> vào nhóm Kỹ thuật CSVC (hoặc nhắn <code>/start</code> / <code>/id</code> cho bot).<br/>
                         2. Bấm <b>"🔍 Tự động quét Chat ID"</b> để chọn nhóm nhận cảnh báo và đồng bộ lên hệ thống.<br/>
                         3. Kỹ thuật viên có thể bấm trực tiếp <b>[✅ Tiếp Nhận Xử Lý]</b> và <b>[🎉 Đã Khắc Phục Xong]</b> ngay trên Telegram!
                       </p>
@@ -1971,7 +1964,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                                 telegramChatId: telegramChatId.trim()
                               }, { merge: true });
                               localStorage.setItem('DUE_TELEGRAM_CHAT_ID', telegramChatId.trim());
-                              setTelegramTestResult(`✅ Đã lưu & đồng bộ Chat ID [${telegramChatId.trim()}] cho @${TELEGRAM_BOT_USERNAME}.`);
+                              setTelegramTestResult(`✅ Đã lưu & đồng bộ Chat ID [${telegramChatId.trim()}] cho ${TELEGRAM_BOT_DISPLAY_NAME}.`);
                             } catch (err) {
                               console.error('Error saving telegram config:', err);
                               setTelegramTestResult('❌ Lỗi: Không thể lưu Chat ID lên cơ sở dữ liệu.');
@@ -1986,7 +1979,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
 
                     {scannedChats.length > 0 && (
                       <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-xl space-y-2">
-                        <label className="text-[11px] font-bold text-indigo-900">Chọn nhóm/chat phát hiện được từ @{TELEGRAM_BOT_USERNAME}:</label>
+                        <label className="text-[11px] font-bold text-indigo-900">Chọn nhóm/chat phát hiện được từ {TELEGRAM_BOT_DISPLAY_NAME}:</label>
                         <div className="flex flex-wrap gap-2">
                           {scannedChats.map(c => (
                             <button
@@ -2048,7 +2041,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                         disabled={telegramTesting || !telegramChatId.trim()}
                         className="rounded-xl bg-sky-600 hover:bg-sky-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white px-4 py-2 text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
                       >
-                        {telegramTesting ? 'Đang gửi...' : `🚀 Gửi thử tới @${TELEGRAM_BOT_USERNAME}`}
+                        {telegramTesting ? 'Đang gửi...' : `🚀 Gửi thử tới ${TELEGRAM_BOT_DISPLAY_NAME}`}
                       </button>
                     </div>
 
@@ -2097,7 +2090,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                   <span className={`h-2.5 w-2.5 rounded-full ${telegramChatId ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400'}`} />
                   <span className="text-slate-700 font-medium">
                     {telegramChatId ? (
-                      <>Kênh Telegram: <b className="text-emerald-700">@{TELEGRAM_BOT_USERNAME} đã kết nối</b> (Mọi báo cáo sự cố sẽ chuyển tới kỹ thuật viên ngay)</>
+                      <>Kênh Telegram: <b className="text-emerald-700">{TELEGRAM_BOT_DISPLAY_NAME} đã kết nối</b> (Mọi báo cáo sự cố sẽ chuyển tới kỹ thuật viên ngay)</>
                     ) : (
                       <>Kênh Telegram: <span className="text-amber-700">Đang chờ quản trị viên gắn nhóm nhận tin</span></>
                     )}
@@ -2109,7 +2102,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-700 hover:underline"
                 >
-                  Báo nhanh qua @{TELEGRAM_BOT_USERNAME}
+                  Báo nhanh qua {TELEGRAM_BOT_DISPLAY_NAME}
                   <ExternalLink className="h-3 w-3" />
                 </a>
               </div>
@@ -2266,11 +2259,10 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                     <input
                       type="text"
                       required
-                      disabled={currentUser?.role === 'staff'}
                       value={incidentForm.reporterName}
                       onChange={(e) => setIncidentForm(prev => ({ ...prev, reporterName: e.target.value }))}
                       placeholder="Nhập tên người báo..."
-                      className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs bg-slate-50 disabled:opacity-75 disabled:cursor-not-allowed font-semibold text-slate-700 shadow-sm focus:outline-none focus:border-rose-500 focus:ring-1 focus:ring-rose-500 transition"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs bg-white font-semibold text-slate-700 shadow-sm focus:outline-none focus:border-rose-500 focus:ring-1 focus:ring-rose-500 transition"
                     />
                   </div>
 
@@ -2305,7 +2297,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
 
                 <div className="rounded-xl bg-rose-50/50 p-3 border border-rose-100 flex items-center gap-2 text-rose-900 text-[11px] leading-relaxed">
                   <Zap className="h-4 w-4 text-rose-600 shrink-0 animate-pulse" />
-                  <span>Cảnh báo sự cố sẽ gửi tức thì tới nhóm kỹ thuật qua Telegram Bot (@{TELEGRAM_BOT_USERNAME}) kèm 2 nút <b>Tiếp Nhận Xử Lý</b> & <b>Đã Khắc Phục Xong</b>.</span>
+                  <span>Cảnh báo sự cố sẽ gửi tức thì tới nhóm kỹ thuật qua Telegram Bot ({TELEGRAM_BOT_DISPLAY_NAME}) kèm 2 nút <b>Tiếp Nhận Xử Lý</b> & <b>Đã Khắc Phục Xong</b>.</span>
                 </div>
 
                 <button
@@ -2432,11 +2424,10 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                     <input
                       type="text"
                       required
-                      disabled={currentUser?.role === 'staff'}
                       value={incidentForm.reporterName}
                       onChange={(e) => setIncidentForm(prev => ({ ...prev, reporterName: e.target.value }))}
                       placeholder="Nhập tên người báo..."
-                      className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs bg-slate-50 disabled:opacity-75 disabled:cursor-not-allowed font-semibold text-slate-700 shadow-sm focus:outline-none focus:border-rose-500 transition"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs bg-white font-semibold text-slate-700 shadow-sm focus:outline-none focus:border-rose-500 focus:ring-1 focus:ring-rose-500 transition"
                     />
                   </div>
 
@@ -2470,7 +2461,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
 
                 <div className="rounded-xl bg-amber-50 p-3 border border-amber-200 flex items-center gap-2 text-amber-900 text-[11px] leading-relaxed">
                   <Zap className="h-4 w-4 text-amber-600 shrink-0 animate-pulse" />
-                  <span>Báo cáo sự cố phòng học sẽ được gửi tức thì tới nhóm kỹ thuật qua Telegram Bot (@{TELEGRAM_BOT_USERNAME})!</span>
+                  <span>Báo cáo sự cố phòng học sẽ được gửi tức thì tới nhóm kỹ thuật qua Telegram Bot ({TELEGRAM_BOT_DISPLAY_NAME})!</span>
                 </div>
 
                 <button
@@ -2600,7 +2591,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                       Mã QR Báo Hỏng Phòng Học (Telegram)
                     </h4>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Mỗi phòng 1 mã QR gắn Tên Phòng + Giảng Đường → mở @{TELEGRAM_BOT_USERNAME}
+                      Mỗi phòng 1 mã QR gắn Tên Phòng + Giảng Đường → mở {TELEGRAM_BOT_DISPLAY_NAME}
                     </p>
                   </div>
                   {onOpenRoomQRPrint && (
@@ -2675,7 +2666,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                         adminQrMode === 'telegram' ? 'bg-white text-sky-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      ✈️ QR Mở Telegram @{TELEGRAM_BOT_USERNAME}
+                      ✈️ QR Mở Telegram {TELEGRAM_BOT_DISPLAY_NAME}
                     </button>
                     <button
                       type="button"
@@ -2713,7 +2704,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                         className="inline-flex items-center gap-1.5 text-[11px] font-bold text-sky-700 hover:text-sky-900 hover:underline"
                       >
                         <ExternalLink className="h-3.5 w-3.5" />
-                        Mở thử liên kết QR ({adminQrMode === 'telegram' ? `@${TELEGRAM_BOT_USERNAME}` : 'Trang báo hỏng nhanh'})
+                        Mở thử liên kết QR ({adminQrMode === 'telegram' ? TELEGRAM_BOT_DISPLAY_NAME : 'Trang báo hỏng nhanh'})
                       </a>
 
                       <div className="w-full space-y-1.5 text-[11px] text-slate-700 bg-white p-3 rounded-xl border border-slate-200">
@@ -2791,7 +2782,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                   <div className="border-b border-slate-100 pb-3 flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h4 className="font-bold text-sm text-slate-900">Danh Sách Sự Cố & Tiếp Nhận Xử Lý</h4>
-                      <p className="text-[11px] text-slate-500">Đồng bộ trạng thái thời gian thực với @{TELEGRAM_BOT_USERNAME}</p>
+                      <p className="text-[11px] text-slate-500">Đồng bộ trạng thái thời gian thực với {TELEGRAM_BOT_DISPLAY_NAME}</p>
                     </div>
                     <div className="flex items-center gap-2">
                       <button
@@ -2809,7 +2800,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                             (inc.description || '').replace(/"/g, '""'),
                             inc.reporterName || '',
                             new Date(inc.reportedAt).toLocaleString('vi-VN'),
-                            `Telegram Bot (@${TELEGRAM_BOT_USERNAME})`,
+                            `Telegram Bot (${TELEGRAM_BOT_DISPLAY_NAME})`,
                             inc.acceptedBy || '',
                             inc.acceptedAt ? new Date(inc.acceptedAt).toLocaleString('vi-VN') : '',
                             inc.responderName || '',
@@ -2934,8 +2925,8 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                                   <span>👤 Người báo:</span>
                                   <strong className="text-slate-700">{inc.reporterName}</strong>
                                 </p>
-                                <span className="text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded text-[9px] font-mono font-bold">
-                                  @{TELEGRAM_BOT_USERNAME}
+                                <span className="text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded text-[9px] font-bold">
+                                  {TELEGRAM_BOT_DISPLAY_NAME}
                                 </span>
                               </div>
                               <p className="flex items-center gap-1">
@@ -2958,6 +2949,11 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                                     ⏰ Lúc: {new Date(inc.acceptedAt).toLocaleString('vi-VN')}
                                   </p>
                                 )}
+                                {inc.status === 'in_progress' && inc.acceptedAt && (
+                                  <p className="text-[10px] font-semibold text-amber-700">
+                                    ⏱ Đang xử lý: {formatDurationDetailed(inc.acceptedAt, new Date().toISOString())}
+                                  </p>
+                                )}
                               </div>
                             )}
 
@@ -2977,20 +2973,31 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                             </div>
 
                             {/* Display Resolution Outcome */}
-                            {inc.status === 'resolved' && (
-                              <div className="bg-emerald-50/70 border border-emerald-200/60 rounded-xl p-3 space-y-1 mt-1">
-                                <p className="font-bold text-emerald-800 text-[10px] uppercase tracking-wider flex items-center gap-1">
-                                  <span>📝 Kết quả xử lý:</span>
-                                </p>
-                                <p className="text-slate-700 font-medium text-[11px] leading-relaxed">{inc.resolutionNotes || 'Đã xử lý hoàn tất'}</p>
-                                <div className="flex flex-wrap items-center justify-between text-[9px] text-slate-500 italic pt-1 border-t border-emerald-100/80 mt-1">
-                                  <span>👨‍🔧 Người xử lý: <b>{inc.responderName || 'Kỹ thuật DUE'}</b></span>
-                                  {inc.resolvedAt && (
-                                    <span>⏰ {new Date(inc.resolvedAt).toLocaleString('vi-VN')}</span>
+                            {inc.status === 'resolved' && (() => {
+                              const acc = getIncidentAcceptanceInfo(inc);
+                              const dur = inc.resolvedAt
+                                ? formatDurationDetailed(acc.timestamp, inc.resolvedAt)
+                                : '—';
+                              return (
+                                <div className="bg-emerald-50/70 border border-emerald-200/60 rounded-xl p-3 space-y-1 mt-1">
+                                  <p className="font-bold text-emerald-800 text-[10px] uppercase tracking-wider flex items-center gap-1">
+                                    <span>📝 Kết quả xử lý:</span>
+                                  </p>
+                                  <p className="text-slate-700 font-medium text-[11px] leading-relaxed">{inc.resolutionNotes || 'Đã xử lý hoàn tất'}</p>
+                                  {dur !== '—' && (
+                                    <p className="text-[10px] font-semibold text-blue-700">
+                                      ⏱ {acc.source !== 'reported' ? 'Thời gian từ tiếp nhận → hoàn thành' : 'Thời gian xử lý'}: {dur}
+                                    </p>
                                   )}
+                                  <div className="flex flex-wrap items-center justify-between text-[9px] text-slate-500 italic pt-1 border-t border-emerald-100/80 mt-1">
+                                    <span>👨‍🔧 Người xử lý: <b>{inc.responderName || 'Kỹ thuật DUE'}</b></span>
+                                    {inc.resolvedAt && (
+                                      <span>⏰ {new Date(inc.resolvedAt).toLocaleString('vi-VN')}</span>
+                                    )}
+                                  </div>
                                 </div>
-                              </div>
-                            )}
+                              );
+                            })()}
 
                             {/* Action buttons for Technicians & Admins */}
                             {inc.status !== 'resolved' && currentUser?.role !== 'staff' && (
@@ -3198,7 +3205,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
         );
       })()}
 
-      {/* Technician Assignment Modal (2-way synced with Telegram @CSVC_DUE_bot) */}
+      {/* Technician Assignment Modal (2-way synced with Telegram @phongcsvc_bot) */}
       {assigningIncidentId !== null && (() => {
         const assigningInc = incidents.find(i => i.id === assigningIncidentId);
         if (!assigningInc) return null;

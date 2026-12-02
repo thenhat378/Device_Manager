@@ -1,8 +1,13 @@
 import React, { useRef } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Device } from '../types';
-import { X, Printer, Download, QrCode, Building2, MapPin, Tag } from 'lucide-react';
+import { X, Printer, Download, QrCode, Building2, MapPin, Tag, User as UserIcon } from 'lucide-react';
 import { DUELogo } from './DUELogo';
+import {
+  buildDeviceQrPayload,
+  formatDeviceSpecsForQr,
+  isDetailedSpecQrCategory
+} from '../lib/telegramRoomQr';
 
 interface QRGeneratorModalProps {
   isOpen: boolean;
@@ -19,8 +24,9 @@ export const QRGeneratorModal: React.FC<QRGeneratorModalProps> = ({
 
   if (!isOpen || !device) return null;
 
-  // Formatted QR value string (plain text serial number)
-  const qrPayload = device.serialNumber;
+  const isDetailedQr = isDetailedSpecQrCategory(device.category, device.name);
+  const qrPayload = buildDeviceQrPayload(device);
+  const displaySpecs = formatDeviceSpecsForQr(device);
 
   const handlePrint = () => {
     const printContent = printAreaRef.current;
@@ -152,8 +158,8 @@ export const QRGeneratorModal: React.FC<QRGeneratorModalProps> = ({
               <div className="flex flex-col items-center shrink-0 bg-slate-50 p-3 rounded-xl border border-slate-200">
                 <QRCodeSVG
                   value={qrPayload}
-                  size={130}
-                  level="H"
+                  size={136}
+                  level={isDetailedQr ? 'M' : 'H'}
                   includeMargin={true}
                 />
                 <span className="mt-2 rounded bg-slate-900 px-2.5 py-1 font-mono text-xs font-bold text-blue-300">
@@ -166,10 +172,19 @@ export const QRGeneratorModal: React.FC<QRGeneratorModalProps> = ({
                   <span className="text-slate-400 font-medium block text-[11px]">Tên thiết bị:</span>
                   <p className="font-bold text-slate-900 text-xs sm:text-sm">{device.name}</p>
                 </div>
-                {device.specs && (
+                {displaySpecs && (
                   <div>
                     <span className="text-slate-400 font-medium block text-[11px]">Thông số kỹ thuật:</span>
-                    <p className="font-bold text-slate-800 bg-slate-100 border border-slate-200 px-3 py-1.5 rounded block w-full text-[11px] whitespace-pre-line leading-relaxed max-h-20 overflow-y-auto scrollbar-thin">{device.specs}</p>
+                    <p className="font-bold text-slate-800 bg-slate-100 border border-slate-200 px-3 py-1.5 rounded block w-full text-[11px] whitespace-pre-line leading-relaxed max-h-24 overflow-y-auto scrollbar-thin">{displaySpecs}</p>
+                  </div>
+                )}
+                {device.assignedUser && (
+                  <div>
+                    <span className="text-slate-400 font-medium block text-[11px]">Người sử dụng:</span>
+                    <p className="font-semibold text-blue-800 flex items-center gap-1">
+                      <UserIcon className="h-3.5 w-3.5 text-blue-600 shrink-0" />
+                      {device.assignedUser}
+                    </p>
                   </div>
                 )}
                 <div>
@@ -180,7 +195,7 @@ export const QRGeneratorModal: React.FC<QRGeneratorModalProps> = ({
                   </p>
                 </div>
                 <div>
-                  <span className="text-slate-400 font-medium block text-[11px]">Giảng đường - Phòng:</span>
+                  <span className="text-slate-400 font-medium block text-[11px]">Vị trí đặt thiết bị:</span>
                   <p className="font-semibold text-slate-800 flex items-center gap-1">
                     <MapPin className="h-3.5 w-3.5 text-slate-500 shrink-0" />
                     {device.location.lectureHall} - <strong className="text-emerald-700">{device.location.room}</strong>
@@ -196,6 +211,18 @@ export const QRGeneratorModal: React.FC<QRGeneratorModalProps> = ({
               </div>
             </div>
           </div>
+
+          {isDetailedQr && (
+            <div className="w-full max-w-md mt-4 rounded-xl border border-sky-200 bg-sky-50/70 p-3 text-xs">
+              <div className="font-bold text-sky-900 mb-1.5 flex items-center justify-between gap-2">
+                <span>Nội dung riêng bên trong mã QR ({device.category})</span>
+                <span className="text-[10px] font-semibold text-sky-700">Quét trực tiếp bằng camera</span>
+              </div>
+              <pre className="whitespace-pre-wrap break-words font-mono text-[11px] text-slate-800 bg-white border border-sky-100 rounded-lg p-2.5 leading-relaxed">
+                {qrPayload}
+              </pre>
+            </div>
+          )}
         </div>
 
         {/* Action Buttons */}

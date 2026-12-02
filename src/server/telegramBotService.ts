@@ -14,6 +14,10 @@ import {
 import {
   TELEGRAM_BOT_USERNAME,
   STANDARD_ROOM_EQUIPMENT,
+  STANDARD_DEPARTMENT_EQUIPMENT,
+  STANDARD_FAULT_CONDITIONS,
+  STANDARD_DEPARTMENT_FAULT_CONDITIONS,
+  detectRoomLocationKind,
   normalizeRoomName,
   formatRoomDisplay,
   formatRoomLocation,
@@ -24,6 +28,7 @@ import {
   formatSeverityBadge,
   normalizeTelegramUsername,
   formatTelegramMentionHTML,
+  type RoomLocationKind,
   type IncidentTelegramPayload,
   type TelegramTeamMember
 } from '../lib/telegramRoomQr.ts';
@@ -37,13 +42,15 @@ interface TelegramChatSummary {
 }
 
 interface QrReportSession {
-  step: 'select_device' | 'select_severity' | 'describe_fault';
+  step: 'select_device' | 'enter_custom_device' | 'select_condition' | 'confirm_or_describe' | 'select_severity' | 'describe_fault';
   room: string;
   lectureHall: string;
   faculty: string;
+  roomType: RoomLocationKind;
   reporterName: string;
-  devicesInRoom: Array<{ id: string; name: string; serialNumber: string; faculty: string; lectureHall: string; room: string }>;
-  selectedDevice?: { id: string; name: string; serialNumber: string };
+  devicesInRoom: Array<{ id: string; name: string; serialNumber: string; faculty: string; lectureHall: string; room: string; assignedUser?: string }>;
+  selectedDevice?: { id: string; name: string; serialNumber: string; assignedUser?: string };
+  faultCondition?: string;
   severity?: 'low' | 'medium' | 'high' | 'urgent';
   createdAt: number;
 }
@@ -107,7 +114,7 @@ function formatTelegramApiError(description?: string): string {
     return 'Telegram từ chối xác thực (Unauthorized): Mã Bot Token hiện tại sai hoặc đã bị thu hồi trên @BotFather. Hãy lấy token mới từ @BotFather, dán vào ô "Cập nhật Bot Token" trong Cấu Hình Bot Telegram rồi bấm Lưu Cấu Hình.';
   }
   if (/chat not found/i.test(raw)) {
-    return 'Không tìm thấy Chat ID nhận tin. Hãy mở @CSVC_DUE_bot trên Telegram bấm START (hoặc thêm bot vào nhóm kỹ thuật và gửi /id) rồi bấm Quét Chat ID Tự Động.';
+    return `Không tìm thấy Chat ID nhận tin. Hãy mở @${TELEGRAM_BOT_USERNAME} trên Telegram bấm START (hoặc thêm bot vào nhóm kỹ thuật và gửi /id) rồi bấm Quét Chat ID Tự Động.`;
   }
   return raw || 'Lỗi từ Telegram API';
 }
@@ -332,7 +339,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       return {
         ok: false,
         description:
-          'Chưa cấu hình TELEGRAM_BOT_TOKEN cho bot @CSVC_DUE_bot. Vui lòng thêm TELEGRAM_BOT_TOKEN trong Settings -> Secrets hoặc Cấu hình Bot.'
+          `Chưa cấu hình TELEGRAM_BOT_TOKEN cho bot @${botUsername}. Vui lòng thêm TELEGRAM_BOT_TOKEN trong Settings -> Secrets hoặc Cấu hình Bot.`
       };
     }
 
@@ -366,6 +373,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         serialNumber: string;
         category: string;
         specs: string;
+        assignedUser: string;
         faculty: string;
         lectureHall: string;
         room: string;
@@ -391,6 +399,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
             serialNumber: d.serialNumber || 'N/A',
             category: d.category || '',
             specs: d.specs || '',
+            assignedUser: d.assignedUser || '',
             faculty: d.location?.faculty || '',
             lectureHall: devHall,
             room: devRoom,
@@ -424,6 +433,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
             serialNumber: d.serialNumber || 'N/A',
             category: d.category || '',
             specs: d.specs || '',
+            assignedUser: d.assignedUser || '',
             faculty: d.location?.faculty || '',
             lectureHall: d.location?.lectureHall || '',
             room: d.location?.room || '',
@@ -771,15 +781,28 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
     chatId: string,
     userId: string,
     session: QrReportSession,
-    description: string
+    description: string,
+    options?: {
+      faultCondition?: string;
+      faultNotes?: string;
+    }
   ) {
     const db = getFirestoreDb();
     const nowIso = new Date().toISOString();
-    const deviceName = session.selectedDevice?.name || 'Thiết bị phòng học';
+    const deviceName = session.selectedDevice?.name || 'Thiết bị';
     const deviceSn = session.selectedDevice?.serialNumber || 'N/A';
     const deviceId = session.selectedDevice?.id || 'custom';
+    const assignedUser = (session.selectedDevice?.assignedUser || '').trim();
     const severity = session.severity || 'medium';
     const faculty = session.faculty || session.lectureHall || 'Phòng Cơ sở vật chất';
+    const roomType = session.roomType || 'classroom';
+    const cleanCondition = (options?.faultCondition ?? session.faultCondition ?? '').trim();
+    const cleanNotes = (options?.faultNotes ?? '').trim();
+    const finalDescription =
+      description.trim() ||
+      (cleanCondition && cleanNotes
+        ? `${cleanCondition} — ${cleanNotes}`
+        : cleanCondition || cleanNotes || 'Yêu cầu kỹ thuật viên kiểm tra trực tiếp');
 
     let createdIncidentId = `TG-${Date.now().toString().slice(-6)}`;
 
@@ -791,9 +814,12 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       faculty,
       lectureHall: session.lectureHall || '',
       room: session.room,
+      roomType,
+      ...(assignedUser ? { assignedUser } : {}),
       severity,
       status: 'open',
-      description,
+      ...(cleanCondition ? { faultCondition: cleanCondition } : {}),
+      description: finalDescription,
       reportedAt: nowIso,
       telegramBot: `@${botUsername}`,
       telegramSent: true
@@ -821,6 +847,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
     const sendRes = await sendIncidentCard({
       incident: {
         ...newIncidentDoc,
+        ...(cleanNotes ? { faultNotes: cleanNotes } : {}),
         id: createdIncidentId
       },
       eventType: 'new',
@@ -834,10 +861,13 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         parse_mode: 'HTML',
         text:
           `✅ <b>ĐÃ GỬI BÁO HỎNG THÀNH CÔNG!</b>\n\n` +
+          `📍 <b>${roomType === 'department' ? 'Đơn vị / Phòng' : 'Vị trí'}:</b> ${escapeTelegramHTML(formatRoomLocation(session.room, session.lectureHall, faculty))}\n` +
           `💻 <b>Thiết bị:</b> ${escapeTelegramHTML(deviceName)}${deviceSn !== 'N/A' ? ` (SN: <code>${escapeTelegramHTML(deviceSn)}</code>)` : ''}\n` +
-          `📍 <b>Vị trí:</b> ${escapeTelegramHTML(formatRoomLocation(session.room, session.lectureHall, faculty))}\n` +
-          `📝 <b>Mô tả:</b> ${escapeTelegramHTML(description)}\n\n` +
-          `🔔 Bộ phận kỹ thuật Phòng Cơ sở vật chất DUE đã nhận được thông báo và sẽ hỗ trợ trong thời gian sớm nhất!`
+          (cleanCondition ? `⚠️ <b>Tình trạng:</b> ${escapeTelegramHTML(cleanCondition)}\n` : '') +
+          (cleanNotes || !cleanCondition
+            ? `📝 <b>Mô tả:</b> ${escapeTelegramHTML(cleanNotes || finalDescription)}\n`
+            : '') +
+          `\n🔔 Bộ phận kỹ thuật Phòng CSVC DUE đã nhận được thông báo và sẽ hỗ trợ trong thời gian sớm nhất!`
       });
     } else if (!sendRes.ok) {
       await telegramApi('sendMessage', {
@@ -847,6 +877,14 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
     }
 
     qrSessions.delete(`${chatId}:${userId}`);
+  }
+
+  function getEquipmentPresetsForType(roomType: RoomLocationKind): readonly string[] {
+    return roomType === 'department' ? STANDARD_DEPARTMENT_EQUIPMENT : STANDARD_ROOM_EQUIPMENT;
+  }
+
+  function getConditionPresetsForType(roomType: RoomLocationKind): readonly string[] {
+    return roomType === 'department' ? STANDARD_DEPARTMENT_FAULT_CONDITIONS : STANDARD_FAULT_CONDITIONS;
   }
 
   async function handleStartCommand(chatId: string, userId: string, from: any, startParam: string) {
@@ -859,10 +897,10 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         text:
           `👋 <b>Xin chào! Đây là Bot Báo Hỏng Thiết Bị DUE (@${escapeTelegramHTML(botUsername)})</b>\n\n` +
           `📌 <b>Cách báo hỏng nhanh:</b>\n` +
-          `1️⃣ Quét <b>Mã QR dán tại phòng học</b> bằng camera điện thoại để tự động nhận diện Phòng &amp; Giảng đường.\n` +
+          `1️⃣ Quét <b>Mã QR dán tại phòng học / phòng ban</b> bằng camera điện thoại để tự động nhận diện vị trí.\n` +
           `2️⃣ Hoặc nhắn nhanh theo cú pháp:\n` +
-          `<code>/baohong [Tên phòng] - [Thiết bị] - [Mô tả lỗi]</code>\n` +
-          `<i>Ví dụ: /baohong D105 - Máy chiếu - Không kết nối được</i>\n\n` +
+          `<code>/baohong [Phòng/Đơn vị] - [Thiết bị] - [Tình trạng] - [Mô tả (tùy chọn)]</code>\n` +
+          `<i>Ví dụ: /baohong Phòng Đào tạo - Máy in - Đổ mực</i>\n\n` +
           `👨‍🔧 <b>Kỹ thuật viên đăng ký nhận phân công:</b>\n` +
           `Nhắn <code>/dangky</code> trong nhóm để tự thêm tên &amp; @username vào nút <b>[👤 Phân công tiếp nhận]</b>.\n\n` +
           `🔑 <b>Chat ID của cuộc trò chuyện này:</b> <code>${escapeTelegramHTML(chatId)}</code>`
@@ -874,6 +912,12 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
     const canonicalRoom = devicesInRoom[0]?.room || formatRoomDisplay(decoded.room);
     const canonicalHall = decoded.lectureHall || devicesInRoom[0]?.lectureHall || '';
     const canonicalFaculty = devicesInRoom[0]?.faculty || canonicalHall || 'Phòng Cơ sở vật chất';
+    const roomType = detectRoomLocationKind({
+      room: canonicalRoom,
+      lectureHall: canonicalHall,
+      faculty: canonicalFaculty,
+      roomType: decoded.roomType
+    });
 
     const sessionKey = `${chatId}:${userId}`;
     qrSessions.set(sessionKey, {
@@ -881,6 +925,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       room: canonicalRoom,
       lectureHall: canonicalHall,
       faculty: canonicalFaculty,
+      roomType,
       reporterName: getTelegramReporterName(from),
       devicesInRoom,
       createdAt: Date.now()
@@ -888,41 +933,49 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
 
     const buttons: Array<Array<{ text: string; callback_data: string }>> = [];
 
-    // Show registered devices in this room first (up to 6)
+    // Show registered devices in this room/department first (up to 6)
     devicesInRoom.slice(0, 6).forEach((dev, idx) => {
       buttons.push([
         {
-          text: `📟 ${dev.name} (${dev.serialNumber})`.slice(0, 60),
+          text: `📟 ${dev.name}${dev.serialNumber && dev.serialNumber !== 'N/A' ? ` (${dev.serialNumber})` : ''}`.slice(0, 60),
           callback_data: `qrdev:idx:${idx}`
         }
       ]);
     });
 
-    // Standard classroom equipment categories in pairs
-    for (let i = 0; i < STANDARD_ROOM_EQUIPMENT.length; i += 2) {
+    // Standard presets for Department or Classroom in pairs
+    const presets = getEquipmentPresetsForType(roomType);
+    for (let i = 0; i < presets.length; i += 2) {
       const row: Array<{ text: string; callback_data: string }> = [];
       row.push({
-        text: `🔧 ${STANDARD_ROOM_EQUIPMENT[i]}`,
+        text: `🔧 ${presets[i]}`,
         callback_data: `qrdev:std:${i}`
       });
-      if (STANDARD_ROOM_EQUIPMENT[i + 1]) {
+      if (presets[i + 1]) {
         row.push({
-          text: `🔧 ${STANDARD_ROOM_EQUIPMENT[i + 1]}`,
+          text: `🔧 ${presets[i + 1]}`,
           callback_data: `qrdev:std:${i + 1}`
         });
       }
       buttons.push(row);
     }
 
+    buttons.push([
+      { text: '✏️ Loại khác (nhập tên thiết bị)', callback_data: 'qrdev:other' }
+    ]);
+
     const locationHeader = formatRoomLocation(canonicalRoom, canonicalHall, canonicalFaculty);
+    const titleBanner =
+      roomType === 'department'
+        ? `🏢 <b>BÁO HỎNG NHANH PHÒNG BAN - DUE</b>`
+        : `🏫 <b>BÁO HỎNG NHANH PHÒNG HỌC - DUE</b>`;
+
     await telegramApi('sendMessage', {
       chat_id: chatId,
       parse_mode: 'HTML',
       text:
-        `🏫 <b>BÁO HỎNG NHANH PHÒNG HỌC - DUE</b>\n\n` +
-        `📍 <b>Phòng:</b> ${escapeTelegramHTML(formatRoomDisplay(canonicalRoom))}\n` +
-        (canonicalHall ? `🏛️ <b>Giảng đường:</b> ${escapeTelegramHTML(canonicalHall)}\n` : '') +
-        `🏢 <b>Vị trí đầy đủ:</b> ${escapeTelegramHTML(locationHeader)}\n\n` +
+        `${titleBanner}\n\n` +
+        `📍 <b>Vị trí đã định danh:</b> ${escapeTelegramHTML(locationHeader)}\n\n` +
         `👇 <b>Bước 1/3:</b> Chọn thiết bị gặp sự cố bên dưới:`,
       reply_markup: { inline_keyboard: buttons }
     });
@@ -959,7 +1012,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         status: 'in_progress',
         acceptedBy: technicianName,
         acceptedAt: nowIso,
-        acceptanceNotes: 'Đã tiếp nhận xử lý trực tiếp qua Telegram @CSVC_DUE_bot'
+        acceptanceNotes: `Đã tiếp nhận xử lý trực tiếp qua Telegram @${botUsername}`
       });
 
       const updatedIncident = {
@@ -1275,50 +1328,126 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       return;
     }
 
-    // 4. QR Wizard: Device Selection
+    // 4. QR Wizard: Device Selection -> Custom Input or Select Fault Condition
     if (data.startsWith('qrdev:')) {
       const sessionKey = `${chatId}:${userId}`;
       const session = qrSessions.get(sessionKey);
       if (!session) {
         await telegramApi('answerCallbackQuery', {
           callback_query_id: callbackId,
-          text: 'Phiên báo hỏng đã hết hạn, vui lòng quét lại mã QR phòng học.'
+          text: 'Phiên báo hỏng đã hết hạn, vui lòng quét lại mã QR.'
         });
         return;
       }
 
       const parts = data.split(':');
+      const titleBanner =
+        session.roomType === 'department'
+          ? `🏢 <b>BÁO HỎNG NHANH PHÒNG BAN - DUE</b>`
+          : `🏫 <b>BÁO HỎNG NHANH PHÒNG HỌC - DUE</b>`;
+
+      if (parts[1] === 'other') {
+        session.step = 'enter_custom_device';
+        qrSessions.set(sessionKey, session);
+
+        await telegramApi('editMessageText', {
+          chat_id: chatId,
+          message_id: messageId,
+          parse_mode: 'HTML',
+          text:
+            `${titleBanner}\n\n` +
+            `📍 <b>Vị trí đã định danh:</b> ${escapeTelegramHTML(formatRoomLocation(session.room, session.lectureHall, session.faculty))}\n\n` +
+            `✏️ <b>Vui lòng nhắn tên thiết bị cần báo hỏng</b>\n` +
+            `<i>Ví dụ: Máy hủy tài liệu, Điện thoại bàn, Bộ lưu điện UPS...</i>`
+        });
+
+        await telegramApi('answerCallbackQuery', { callback_query_id: callbackId });
+        return;
+      }
+
       if (parts[1] === 'idx') {
         const dev = session.devicesInRoom[Number(parts[2])];
         if (dev) {
-          session.selectedDevice = { id: dev.id, name: dev.name, serialNumber: dev.serialNumber };
+          session.selectedDevice = {
+            id: dev.id,
+            name: dev.name,
+            serialNumber: dev.serialNumber,
+            assignedUser: dev.assignedUser
+          };
         }
       } else if (parts[1] === 'std') {
-        const stdName = STANDARD_ROOM_EQUIPMENT[Number(parts[2])] || 'Thiết bị phòng học';
+        const presets = getEquipmentPresetsForType(session.roomType);
+        const stdName = presets[Number(parts[2])] || 'Thiết bị';
         session.selectedDevice = { id: 'custom', name: stdName, serialNumber: 'N/A' };
       }
 
-      session.step = 'select_severity';
+      session.step = 'select_condition';
       qrSessions.set(sessionKey, session);
+
+      const conditions = getConditionPresetsForType(session.roomType);
 
       await telegramApi('editMessageText', {
         chat_id: chatId,
         message_id: messageId,
         parse_mode: 'HTML',
         text:
-          `🏫 <b>BÁO HỎNG NHANH PHÒNG HỌC - DUE</b>\n\n` +
-          `📍 <b>Vị trí:</b> ${escapeTelegramHTML(formatRoomLocation(session.room, session.lectureHall, session.faculty))}\n` +
+          `${titleBanner}\n\n` +
+          `📍 <b>Vị trí đã định danh:</b> ${escapeTelegramHTML(formatRoomLocation(session.room, session.lectureHall, session.faculty))}\n` +
           `💻 <b>Thiết bị:</b> ${escapeTelegramHTML(session.selectedDevice?.name || 'Thiết bị')}\n\n` +
-          `👇 <b>Bước 2/3:</b> Chọn mức độ nghiêm trọng của sự cố:`,
+          `👇 <b>Bước 2/3:</b> Chọn <b>tình trạng hư hỏng</b> bên dưới (hoặc gõ trực tiếp mô tả sự cố):`,
+        reply_markup: {
+          inline_keyboard: conditions.map((cond, idx) => [
+            { text: `${cond === 'Đổ mực' ? '🖨️' : '⚠️'} ${cond}`, callback_data: `qrcond:${idx}` }
+          ])
+        }
+      });
+
+      await telegramApi('answerCallbackQuery', { callback_query_id: callbackId });
+      return;
+    }
+
+    // 4b. QR Wizard: Fault Condition Selection -> Choose Severity & Send Immediately (or type optional notes)
+    if (data.startsWith('qrcond:')) {
+      const sessionKey = `${chatId}:${userId}`;
+      const session = qrSessions.get(sessionKey);
+      if (!session) {
+        await telegramApi('answerCallbackQuery', {
+          callback_query_id: callbackId,
+          text: 'Phiên báo hỏng đã hết hạn, vui lòng quét lại mã QR.'
+        });
+        return;
+      }
+
+      const condIdx = Number(data.slice('qrcond:'.length));
+      const conditions = getConditionPresetsForType(session.roomType);
+      session.faultCondition = conditions[condIdx] || 'Sự cố khác';
+      session.step = 'confirm_or_describe';
+      qrSessions.set(sessionKey, session);
+
+      const titleBanner =
+        session.roomType === 'department'
+          ? `🏢 <b>BÁO HỎNG NHANH PHÒNG BAN - DUE</b>`
+          : `🏫 <b>BÁO HỎNG NHANH PHÒNG HỌC - DUE</b>`;
+
+      await telegramApi('editMessageText', {
+        chat_id: chatId,
+        message_id: messageId,
+        parse_mode: 'HTML',
+        text:
+          `${titleBanner}\n\n` +
+          `📍 <b>Vị trí:</b> ${escapeTelegramHTML(formatRoomLocation(session.room, session.lectureHall, session.faculty))}\n` +
+          `💻 <b>Thiết bị:</b> ${escapeTelegramHTML(session.selectedDevice?.name || 'Thiết bị')}\n` +
+          `⚠️ <b>Tình trạng:</b> ${escapeTelegramHTML(session.faultCondition)}\n\n` +
+          `👇 <b>Bước 3/3:</b> Chọn mức độ để <b>GỬI NGAY (không cần nhập mô tả)</b>, hoặc nhắn thêm mô tả chi tiết rồi gửi:`,
         reply_markup: {
           inline_keyboard: [
             [
-              { text: '⚪ THẤP', callback_data: 'qrsev:low' },
-              { text: '🟡 TRUNG BÌNH', callback_data: 'qrsev:medium' }
+              { text: '⚪ Thấp · Gửi ngay', callback_data: 'qrsend:low' },
+              { text: '🟡 Trung bình · Gửi ngay', callback_data: 'qrsend:medium' }
             ],
             [
-              { text: '🔴 CAO', callback_data: 'qrsev:high' },
-              { text: '🚨 KHẨN CẤP', callback_data: 'qrsev:urgent' }
+              { text: '🔴 Cao · Gửi ngay', callback_data: 'qrsend:high' },
+              { text: '🚨 Khẩn cấp · Gửi ngay', callback_data: 'qrsend:urgent' }
             ]
           ]
         }
@@ -1328,7 +1457,44 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       return;
     }
 
-    // 5. QR Wizard: Severity Selection
+    // 4c. QR Wizard: Instant Send with Chosen Severity (no description required)
+    if (data.startsWith('qrsend:')) {
+      const sessionKey = `${chatId}:${userId}`;
+      const session = qrSessions.get(sessionKey);
+      if (!session) {
+        await telegramApi('answerCallbackQuery', {
+          callback_query_id: callbackId,
+          text: 'Phiên báo hỏng đã hết hạn, vui lòng quét lại mã QR.'
+        });
+        return;
+      }
+
+      const sev = data.slice('qrsend:'.length) as 'low' | 'medium' | 'high' | 'urgent';
+      session.severity = ['low', 'medium', 'high', 'urgent'].includes(sev) ? sev : 'medium';
+      const conditionText = session.faultCondition || 'Cần kiểm tra thiết bị';
+
+      await telegramApi('answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: '🚀 Đang gửi báo cáo sự cố...'
+      });
+
+      await telegramApi('editMessageText', {
+        chat_id: chatId,
+        message_id: messageId,
+        parse_mode: 'HTML',
+        text:
+          `✅ <b>Đã tiếp nhận thông tin báo hỏng!</b>\n` +
+          `📍 ${escapeTelegramHTML(formatRoomLocation(session.room, session.lectureHall, session.faculty))} — ${escapeTelegramHTML(session.selectedDevice?.name || 'Thiết bị')}\n` +
+          `⚠️ ${escapeTelegramHTML(conditionText)} (${formatSeverityBadge(session.severity)})`
+      });
+
+      await finalizeTelegramQrIncident(chatId, userId, session, conditionText, {
+        faultCondition: conditionText
+      });
+      return;
+    }
+
+    // 5. Legacy QR Wizard: Severity Selection (kept for older inline messages)
     if (data.startsWith('qrsev:')) {
       const sessionKey = `${chatId}:${userId}`;
       const session = qrSessions.get(sessionKey);
@@ -1355,8 +1521,8 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
           `💻 <b>Thiết bị:</b> ${escapeTelegramHTML(session.selectedDevice?.name || 'Thiết bị')}\n\n` +
           `👇 <b>Bước 3/3:</b> Chọn nhanh tình trạng lỗi bên dưới <b>HOẶC gõ trực tiếp mô tả sự cố rồi gửi</b>:`,
         reply_markup: {
-          inline_keyboard: QUICK_FAULTS.map((fault, idx) => [
-            { text: `⚡ ${fault}`, callback_data: `qrfault:${idx}` }
+          inline_keyboard: STANDARD_FAULT_CONDITIONS.map((fault, idx) => [
+            { text: `⚠️ ${fault}`, callback_data: `qrfault:${idx}` }
           ])
         }
       });
@@ -1365,7 +1531,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       return;
     }
 
-    // 6. QR Wizard: Quick Fault Button
+    // 6. Legacy QR Wizard: Quick Fault Button
     if (data.startsWith('qrfault:')) {
       const sessionKey = `${chatId}:${userId}`;
       const session = qrSessions.get(sessionKey);
@@ -1377,7 +1543,9 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         return;
       }
 
-      const faultDesc = QUICK_FAULTS[Number(data.slice('qrfault:'.length))] || 'Thiết bị gặp sự cố cần kiểm tra';
+      const idx = Number(data.slice('qrfault:'.length));
+      const faultDesc =
+        STANDARD_FAULT_CONDITIONS[idx] || QUICK_FAULTS[idx] || 'Thiết bị gặp sự cố cần kiểm tra';
       await telegramApi('answerCallbackQuery', {
         callback_query_id: callbackId,
         text: '🚀 Đang gửi báo cáo sự cố...'
@@ -1390,10 +1558,12 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         text:
           `✅ <b>Đã tiếp nhận thông tin báo hỏng!</b>\n` +
           `📍 ${escapeTelegramHTML(formatRoomLocation(session.room, session.lectureHall, session.faculty))} — ${escapeTelegramHTML(session.selectedDevice?.name || 'Thiết bị')}\n` +
-          `📝 ${escapeTelegramHTML(faultDesc)}`
+          `⚠️ ${escapeTelegramHTML(faultDesc)}`
       });
 
-      await finalizeTelegramQrIncident(chatId, userId, session, faultDesc);
+      await finalizeTelegramQrIncident(chatId, userId, session, faultDesc, {
+        faultCondition: faultDesc
+      });
       return;
     }
 
@@ -1536,14 +1706,57 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       return;
     }
 
-    // Active QR Wizard waiting for free-text fault description
+    // Active QR Wizard waiting for custom device name or optional fault description
     const activeQrSession = qrSessions.get(sessionKey);
-    if (activeQrSession && activeQrSession.step === 'describe_fault' && !text.startsWith('/')) {
-      await finalizeTelegramQrIncident(chatId, userId, activeQrSession, text);
+    if (activeQrSession && activeQrSession.step === 'enter_custom_device' && !text.startsWith('/')) {
+      activeQrSession.selectedDevice = {
+        id: 'custom',
+        name: sanitizePlainText(text, 120),
+        serialNumber: 'N/A'
+      };
+      activeQrSession.step = 'select_condition';
+      qrSessions.set(sessionKey, activeQrSession);
+
+      const conditions = getConditionPresetsForType(activeQrSession.roomType);
+      const titleBanner =
+        activeQrSession.roomType === 'department'
+          ? `🏢 <b>BÁO HỎNG NHANH PHÒNG BAN - DUE</b>`
+          : `🏫 <b>BÁO HỎNG NHANH PHÒNG HỌC - DUE</b>`;
+
+      await telegramApi('sendMessage', {
+        chat_id: chatId,
+        parse_mode: 'HTML',
+        text:
+          `${titleBanner}\n\n` +
+          `📍 <b>Vị trí đã định danh:</b> ${escapeTelegramHTML(formatRoomLocation(activeQrSession.room, activeQrSession.lectureHall, activeQrSession.faculty))}\n` +
+          `💻 <b>Thiết bị:</b> ${escapeTelegramHTML(activeQrSession.selectedDevice.name)}\n\n` +
+          `👇 <b>Bước 2/3:</b> Chọn <b>tình trạng hư hỏng</b> bên dưới (hoặc gõ trực tiếp mô tả sự cố):`,
+        reply_markup: {
+          inline_keyboard: conditions.map((cond, idx) => [
+            { text: `${cond === 'Đổ mực' ? '🖨️' : '⚠️'} ${cond}`, callback_data: `qrcond:${idx}` }
+          ])
+        }
+      });
       return;
     }
 
-    // Command: /baohong Room - Device - Description
+    if (
+      activeQrSession &&
+      (activeQrSession.step === 'describe_fault' ||
+        activeQrSession.step === 'select_condition' ||
+        activeQrSession.step === 'confirm_or_describe') &&
+      !text.startsWith('/')
+    ) {
+      const condition = activeQrSession.faultCondition || '';
+      const combined = condition ? `${condition} — ${text}` : text;
+      await finalizeTelegramQrIncident(chatId, userId, activeQrSession, combined, {
+        faultCondition: condition || undefined,
+        faultNotes: text
+      });
+      return;
+    }
+
+    // Command: /baohong Room - Device - [Condition] - [Description]
     if (text.toLowerCase().startsWith('/baohong')) {
       const content = text.replace(/^\/baohong(@\S+)?/i, '').trim();
       const parts = content.split(/[-|]/).map(s => s.trim()).filter(Boolean);
@@ -1553,37 +1766,85 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
           parse_mode: 'HTML',
           text:
             `ℹ️ <b>Cú pháp báo hỏng nhanh:</b>\n` +
-            `<code>/baohong Phòng D105 - Máy chiếu - Không kết nối được</code>`
+            `<code>/baohong [Phòng/Đơn vị] - [Thiết bị] - [Tình trạng] - [Mô tả (tùy chọn)]</code>\n` +
+            `<i>Ví dụ: /baohong Phòng Đào tạo - Máy in - Đổ mực</i>`
         });
         return;
       }
 
-      const [roomPart, devicePart, ...descParts] = parts;
+      const [roomPart, devicePart, ...restParts] = parts;
+      let faultCondition = '';
+      let faultNotes = '';
+      const allKnownConditions = Array.from(
+        new Set([...STANDARD_DEPARTMENT_FAULT_CONDITIONS, ...STANDARD_FAULT_CONDITIONS])
+      );
+
+      if (restParts.length === 1) {
+        const matchedCond = allKnownConditions.find(
+          c => c.toLowerCase() === restParts[0].toLowerCase()
+        );
+        if (matchedCond) {
+          faultCondition = matchedCond;
+        } else {
+          faultNotes = restParts[0];
+        }
+      } else if (restParts.length >= 2) {
+        const matchedCond = allKnownConditions.find(
+          c => c.toLowerCase() === restParts[0].toLowerCase()
+        );
+        if (matchedCond) {
+          faultCondition = matchedCond;
+          faultNotes = restParts.slice(1).join(' - ');
+        } else {
+          faultCondition = restParts[0];
+          faultNotes = restParts.slice(1).join(' - ');
+        }
+      }
+
+      const combinedDesc =
+        faultCondition && faultNotes
+          ? `${faultCondition} — ${faultNotes}`
+          : faultCondition || faultNotes || 'Yêu cầu kỹ thuật viên kiểm tra sự cố';
+
       const devicesInRoom = await fetchDevicesInRoom(roomPart);
       const matchedDev = devicesInRoom.find(d =>
         d.name.toLowerCase().includes(devicePart.toLowerCase())
       );
 
+      const resolvedRoomStr = matchedDev?.room || formatRoomDisplay(roomPart);
+      const resolvedHallStr = matchedDev?.lectureHall || '';
+      const resolvedFacultyStr = matchedDev?.faculty || 'Phòng Cơ sở vật chất';
+      const detectedType = detectRoomLocationKind({
+        room: resolvedRoomStr,
+        lectureHall: resolvedHallStr,
+        faculty: resolvedFacultyStr
+      });
+
       const quickSession: QrReportSession = {
         step: 'describe_fault',
-        room: matchedDev?.room || formatRoomDisplay(roomPart),
-        lectureHall: matchedDev?.lectureHall || '',
-        faculty: matchedDev?.faculty || 'Phòng Cơ sở vật chất',
+        room: resolvedRoomStr,
+        lectureHall: resolvedHallStr,
+        faculty: resolvedFacultyStr,
+        roomType: detectedType,
         reporterName: getTelegramReporterName(msg.from),
         devicesInRoom,
         selectedDevice: matchedDev
-          ? { id: matchedDev.id, name: matchedDev.name, serialNumber: matchedDev.serialNumber }
+          ? {
+              id: matchedDev.id,
+              name: matchedDev.name,
+              serialNumber: matchedDev.serialNumber,
+              assignedUser: matchedDev.assignedUser
+            }
           : { id: 'custom', name: devicePart, serialNumber: 'N/A' },
+        faultCondition: faultCondition || undefined,
         severity: 'medium',
         createdAt: Date.now()
       };
 
-      await finalizeTelegramQrIncident(
-        chatId,
-        userId,
-        quickSession,
-        descParts.join(' - ') || 'Cần kỹ thuật viên kiểm tra sự cố'
-      );
+      await finalizeTelegramQrIncident(chatId, userId, quickSession, combinedDesc, {
+        faultCondition: faultCondition || undefined,
+        faultNotes: faultNotes || undefined
+      });
     }
   }
 
@@ -1924,7 +2185,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         if (!token) {
           return res.status(400).json({
             error:
-              'Chưa cấu hình TELEGRAM_BOT_TOKEN cho bot @CSVC_DUE_bot. Vui lòng thiết lập token trước khi quét.'
+              `Chưa cấu hình TELEGRAM_BOT_TOKEN cho bot @${botUsername}. Vui lòng thiết lập token trước khi quét.`
           });
         }
 
@@ -2063,15 +2324,26 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       try {
         const room = sanitizePlainText(req.query.room, 80);
         const hall = sanitizePlainText(req.query.hall, 80);
+        const typeParam = sanitizePlainText(req.query.type || req.query.roomType, 24);
         if (!room) {
-          return res.status(400).json({ error: 'Thiếu thông tin phòng học' });
+          return res.status(400).json({ error: 'Thiếu thông tin phòng' });
         }
         const roomDevices = await fetchDevicesInRoom(room, hall);
+        const resolvedRoom = roomDevices[0]?.room || formatRoomDisplay(room);
+        const resolvedHall = hall || roomDevices[0]?.lectureHall || '';
+        const resolvedFaculty = roomDevices[0]?.faculty || resolvedHall || 'Phòng Cơ sở vật chất';
+        const roomType = detectRoomLocationKind({
+          room: resolvedRoom,
+          lectureHall: resolvedHall,
+          faculty: resolvedFaculty,
+          roomType: typeParam
+        });
         res.json({
           success: true,
-          room: roomDevices[0]?.room || formatRoomDisplay(room),
-          lectureHall: hall || roomDevices[0]?.lectureHall || '',
-          faculty: roomDevices[0]?.faculty || hall || 'Phòng Cơ sở vật chất',
+          room: resolvedRoom,
+          lectureHall: resolvedHall,
+          faculty: resolvedFaculty,
+          roomType,
           devices: roomDevices
         });
       } catch (err: any) {
@@ -2079,7 +2351,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       }
     });
 
-    // 9b. Public Barcode / QR Code Resolver (resolves Room QR, Telegram QR, 1D Room Barcode, or Device SN Barcode without login)
+    // 9b. Public Barcode / QR Code Resolver (resolves Room/Department QR, Telegram QR, 1D Room Barcode, or Device SN Barcode without login)
     app.get('/api/public/resolve-scan', async (req: Request, res: Response) => {
       try {
         const rawCode = sanitizePlainText(req.query.code, 400);
@@ -2091,12 +2363,22 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
 
         if (parsed.type === 'room') {
           const roomDevices = await fetchDevicesInRoom(parsed.value, parsed.lectureHall);
+          const resolvedRoom = roomDevices[0]?.room || formatRoomDisplay(parsed.value);
+          const resolvedHall = parsed.lectureHall || roomDevices[0]?.lectureHall || '';
+          const resolvedFaculty = roomDevices[0]?.faculty || resolvedHall || 'Phòng Cơ sở vật chất';
+          const roomType = detectRoomLocationKind({
+            room: resolvedRoom,
+            lectureHall: resolvedHall,
+            faculty: resolvedFaculty,
+            roomType: parsed.roomType
+          });
           return res.json({
             success: true,
             mode: 'room',
-            room: roomDevices[0]?.room || formatRoomDisplay(parsed.value),
-            lectureHall: parsed.lectureHall || roomDevices[0]?.lectureHall || '',
-            faculty: roomDevices[0]?.faculty || parsed.lectureHall || 'Phòng Cơ sở vật chất',
+            room: resolvedRoom,
+            lectureHall: resolvedHall,
+            faculty: resolvedFaculty,
+            roomType,
             matchedDevice: null,
             devices: roomDevices
           });
@@ -2108,25 +2390,43 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
           const roomDevices = matchedDevice.room
             ? await fetchDevicesInRoom(matchedDevice.room, matchedDevice.lectureHall)
             : [matchedDevice];
+          const resolvedRoom = matchedDevice.room || 'Chưa rõ phòng';
+          const resolvedHall = matchedDevice.lectureHall || '';
+          const resolvedFaculty = matchedDevice.faculty || resolvedHall || 'Phòng Cơ sở vật chất';
+          const roomType = detectRoomLocationKind({
+            room: resolvedRoom,
+            lectureHall: resolvedHall,
+            faculty: resolvedFaculty
+          });
           return res.json({
             success: true,
             mode: 'device',
-            room: matchedDevice.room || 'Chưa rõ phòng',
-            lectureHall: matchedDevice.lectureHall || '',
-            faculty: matchedDevice.faculty || matchedDevice.lectureHall || 'Phòng Cơ sở vật chất',
+            room: resolvedRoom,
+            lectureHall: resolvedHall,
+            faculty: resolvedFaculty,
+            roomType,
             matchedDevice,
             devices: roomDevices.length > 0 ? roomDevices : [matchedDevice]
           });
         }
 
-        // Otherwise treat as a classroom 1D barcode / plain room label (e.g. "D105", "P.A101")
+        // Otherwise treat as a classroom / department label
         const roomDevices = await fetchDevicesInRoom(parsed.value);
+        const resolvedRoom = roomDevices[0]?.room || formatRoomDisplay(parsed.value);
+        const resolvedHall = roomDevices[0]?.lectureHall || '';
+        const resolvedFaculty = roomDevices[0]?.faculty || 'Phòng Cơ sở vật chất';
+        const roomType = detectRoomLocationKind({
+          room: resolvedRoom,
+          lectureHall: resolvedHall,
+          faculty: resolvedFaculty
+        });
         return res.json({
           success: true,
           mode: 'room',
-          room: roomDevices[0]?.room || formatRoomDisplay(parsed.value),
-          lectureHall: roomDevices[0]?.lectureHall || '',
-          faculty: roomDevices[0]?.faculty || 'Phòng Cơ sở vật chất',
+          room: resolvedRoom,
+          lectureHall: resolvedHall,
+          faculty: resolvedFaculty,
+          roomType,
           matchedDevice: null,
           devices: roomDevices
         });
@@ -2176,7 +2476,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       }
     });
 
-    // 10. Public Quick Room Incident Submit (from Web Room QR -> Firestore + Telegram @CSVC_DUE_bot)
+    // 10. Public Quick Room/Department Incident Submit (from Web QR -> Firestore + Telegram @phongcsvc_bot)
     app.post('/api/public/room-incident', async (req: Request, res: Response) => {
       try {
         const room = sanitizePlainText(req.body?.room, 80);
@@ -2185,8 +2485,23 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         const deviceId = sanitizePlainText(req.body?.deviceId, 80) || 'custom';
         const deviceName = sanitizePlainText(req.body?.deviceName, 160);
         const deviceSn = sanitizePlainText(req.body?.deviceSn, 80) || 'N/A';
+        const assignedUser = sanitizePlainText(req.body?.assignedUser, 150);
         const reporterName = sanitizePlainText(req.body?.reporterName, 120) || 'Cán Bộ Khoa / Giảng Đường';
-        const description = sanitizePlainText(req.body?.description, 1000);
+        const faultCondition = sanitizePlainText(req.body?.faultCondition, 120);
+        const faultNotes = sanitizePlainText(req.body?.faultNotes, 1000);
+        const rawDescription = sanitizePlainText(req.body?.description, 1000);
+        const roomType = detectRoomLocationKind({
+          room,
+          lectureHall,
+          faculty,
+          roomType: sanitizePlainText(req.body?.roomType, 24)
+        });
+        const description =
+          rawDescription ||
+          (faultCondition && faultNotes
+            ? `${faultCondition} — ${faultNotes}`
+            : faultCondition || faultNotes);
+
         const rawSeverity = sanitizePlainText(req.body?.severity, 20).toLowerCase();
         const severity: 'low' | 'medium' | 'high' | 'urgent' = ['low', 'medium', 'high', 'urgent'].includes(rawSeverity)
           ? (rawSeverity as any)
@@ -2194,7 +2509,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
 
         if (!room || !deviceName || !description) {
           return res.status(400).json({
-            error: 'Vui lòng cung cấp đầy đủ Tên phòng, Thiết bị và Mô tả sự cố.'
+            error: 'Vui lòng chọn Thiết bị và Tình trạng hư hỏng (hoặc nhập Mô tả).'
           });
         }
 
@@ -2210,8 +2525,11 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
           faculty,
           lectureHall,
           room,
+          roomType,
+          ...(assignedUser ? { assignedUser } : {}),
           severity,
           status: 'open',
+          ...(faultCondition ? { faultCondition } : {}),
           description,
           reportedAt: nowIso,
           telegramBot: `@${botUsername}`,
@@ -2235,7 +2553,11 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         }
 
         const tgRes = await sendIncidentCard({
-          incident: { ...newIncidentDoc, id: createdId },
+          incident: {
+            ...newIncidentDoc,
+            ...(faultNotes ? { faultNotes } : {}),
+            id: createdId
+          },
           eventType: 'new'
         });
 

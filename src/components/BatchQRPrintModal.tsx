@@ -16,7 +16,11 @@ import {
   CheckCircle2
 } from 'lucide-react';
 import { DUELogo } from './DUELogo';
-import { FACULTIES, LECTURE_HALLS } from '../data/mockData';
+import { DEVICE_CATEGORIES, LECTURE_HALLS } from '../data/mockData';
+import {
+  buildDeviceQrPayload,
+  formatDeviceSpecsForQr
+} from '../lib/telegramRoomQr';
 
 interface BatchQRPrintModalProps {
   isOpen: boolean;
@@ -38,6 +42,20 @@ export const BatchQRPrintModal: React.FC<BatchQRPrintModalProps> = ({
 
   if (!isOpen) return null;
 
+  const availableLectureHalls = Array.from(
+    new Set([
+      ...LECTURE_HALLS,
+      ...devices.map(d => (d.location?.lectureHall || '').trim()).filter(Boolean)
+    ])
+  );
+
+  const availableCategories = Array.from(
+    new Set([
+      ...DEVICE_CATEGORIES,
+      ...devices.map(d => (d.category || '').trim()).filter(Boolean)
+    ])
+  );
+
   // Filtered devices list for selection
   const filteredDevices = devices.filter(dev => {
     const matchLectureHall = lectureHallFilter === 'ALL' || dev.location.lectureHall === lectureHallFilter;
@@ -47,11 +65,15 @@ export const BatchQRPrintModal: React.FC<BatchQRPrintModalProps> = ({
 
   const selectedDevices = devices.filter(d => selectedIds.includes(d.id));
 
+  const allFilteredSelected =
+    filteredDevices.length > 0 && filteredDevices.every(d => selectedIds.includes(d.id));
+
   const toggleSelectAll = () => {
-    if (selectedIds.length === filteredDevices.length) {
-      setSelectedIds([]);
+    const filteredSet = new Set(filteredDevices.map(d => d.id));
+    if (allFilteredSelected) {
+      setSelectedIds(prev => prev.filter(id => !filteredSet.has(id)));
     } else {
-      setSelectedIds(filteredDevices.map(d => d.id));
+      setSelectedIds(prev => Array.from(new Set([...prev, ...filteredDevices.map(d => d.id)])));
     }
   };
 
@@ -178,12 +200,12 @@ export const BatchQRPrintModal: React.FC<BatchQRPrintModalProps> = ({
         <div className="bg-slate-100 p-3 sm:p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
           
           {/* Left Selection Actions */}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={toggleSelectAll}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 font-semibold shadow-xs transition"
             >
-              {selectedIds.length === filteredDevices.length && filteredDevices.length > 0 ? (
+              {allFilteredSelected ? (
                 <CheckSquare className="h-4 w-4 text-blue-600" />
               ) : (
                 <Square className="h-4 w-4 text-slate-400" />
@@ -195,11 +217,23 @@ export const BatchQRPrintModal: React.FC<BatchQRPrintModalProps> = ({
             <select
               value={lectureHallFilter}
               onChange={(e) => setLectureHallFilter(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 font-medium focus:outline-none focus:border-blue-500 max-w-[150px] sm:max-w-[200px]"
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 font-medium focus:outline-none focus:border-blue-500 max-w-[150px] sm:max-w-[190px]"
             >
-              <option value="ALL">-- Tất cả Giảng đường / Khu Nhà --</option>
-              {LECTURE_HALLS.map(hall => (
+              <option value="ALL">-- Tất cả Khu vực --</option>
+              {availableLectureHalls.map(hall => (
                 <option key={hall} value={hall}>{hall}</option>
+              ))}
+            </select>
+
+            {/* Category Filter */}
+            <select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 font-medium focus:outline-none focus:border-blue-500 max-w-[150px] sm:max-w-[180px]"
+            >
+              <option value="ALL">-- Tất cả Loại TB --</option>
+              {availableCategories.map(cat => (
+                <option key={cat} value={cat}>{cat}</option>
               ))}
             </select>
           </div>
@@ -278,6 +312,7 @@ export const BatchQRPrintModal: React.FC<BatchQRPrintModalProps> = ({
                       <p className="text-[11px] font-mono text-blue-700">SN: {dev.serialNumber}</p>
                       <p className="text-[10px] text-slate-500 truncate mt-0.5">
                         {dev.location.faculty} • {dev.location.lectureHall} - {dev.location.room}
+                        {dev.assignedUser ? ` • ${dev.assignedUser}` : ''}
                       </p>
                     </div>
                   </div>
@@ -324,7 +359,14 @@ export const BatchQRPrintModal: React.FC<BatchQRPrintModalProps> = ({
                     }`}
                   >
                     {selectedDevices.map((device) => {
-                      const qrPayload = device.serialNumber;
+                      const qrPayload = buildDeviceQrPayload(device);
+                      const displaySpecs = formatDeviceSpecsForQr(device);
+                      const compactSpecsLine = displaySpecs
+                        .replace(/\r\n/g, '\n')
+                        .split('\n')
+                        .map(s => s.trim())
+                        .filter(Boolean)
+                        .join(' | ');
 
                       return (
                         <div 
@@ -384,7 +426,7 @@ export const BatchQRPrintModal: React.FC<BatchQRPrintModalProps> = ({
                             <div className="qr-wrapper shrink-0 border border-slate-300 p-0.5 rounded bg-slate-50 flex items-center justify-center">
                               <QRCodeSVG
                                 value={qrPayload}
-                                size={gridDensity === 12 ? 46 : gridDensity === 8 ? 54 : 66}
+                                size={gridDensity === 12 ? 50 : gridDensity === 8 ? 58 : 70}
                                 level="M"
                               />
                             </div>
@@ -406,17 +448,22 @@ export const BatchQRPrintModal: React.FC<BatchQRPrintModalProps> = ({
                                   SN: {device.serialNumber}
                                 </span>
                               </div>
-                              {device.specs && (
+                              {compactSpecsLine && (
                                 <div 
-                                  className="specs-info font-bold text-slate-900 bg-slate-100 px-1.5 py-0.5 rounded truncate max-w-full border-l-2 border-slate-500" 
+                                  className="specs-info font-bold text-slate-900 bg-slate-100 px-1.5 py-0.5 rounded max-w-full border-l-2 border-slate-500 line-clamp-2" 
                                   style={{ 
                                     fontSize: gridDensity === 6 ? '8px' : gridDensity === 8 ? '7px' : '6px',
-                                    maxHeight: gridDensity === 6 ? '32px' : gridDensity === 8 ? '22px' : '15px'
+                                    maxHeight: gridDensity === 6 ? '34px' : gridDensity === 8 ? '24px' : '16px'
                                   }}
-                                  title={device.specs}
+                                  title={displaySpecs}
                                 >
-                                  ⚙️ {device.specs}
+                                  ⚙️ {compactSpecsLine}
                                 </div>
+                              )}
+                              {device.assignedUser && (
+                                <p className="loc truncate text-blue-800 font-semibold leading-tight">
+                                  👤 {device.assignedUser}
+                                </p>
                               )}
                               <p className="loc truncate text-slate-800 font-semibold leading-tight">
                                 📍 {device.location.faculty}

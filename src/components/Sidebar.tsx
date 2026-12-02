@@ -10,14 +10,18 @@ import {
   X,
   ShieldCheck,
   Settings,
-  Bot
+  Bot,
+  Sparkles,
+  BookOpen
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { getAvatarUrl } from '../utils';
 
+export type AppTab = 'devices' | 'incidents' | 'knowledge_base' | 'maintenance' | 'transfers' | 'analytics' | 'users' | 'inventory';
+
 interface SidebarProps {
-  activeTab: 'devices' | 'maintenance' | 'transfers' | 'analytics' | 'users' | 'inventory';
-  setActiveTab: (tab: 'devices' | 'maintenance' | 'transfers' | 'analytics' | 'users' | 'inventory') => void;
+  activeTab: AppTab;
+  setActiveTab: (tab: AppTab) => void;
   currentUser: User | null;
   isOpen: boolean;
   setIsOpen: (isOpen: boolean) => void;
@@ -41,6 +45,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'devices' as const,
       label: 'Quản Lý Thiết Bị',
       icon: Layers,
+      roles: ['admin', 'technician'] as UserRole[]
+    },
+    {
+      id: 'incidents' as const,
+      label: 'Sự Cố & Trợ Lý AI',
+      icon: Sparkles,
+      roles: ['admin', 'technician'] as UserRole[]
+    },
+    {
+      id: 'knowledge_base' as const,
+      label: 'Kho Tri Thức AI',
+      icon: BookOpen,
       roles: ['admin', 'technician'] as UserRole[]
     },
     {

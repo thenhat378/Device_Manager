@@ -1,7 +1,15 @@
 import React, { useState, useRef } from 'react';
-import { Device, DeviceCategory, DeviceStatus, User } from '../types';
+import { Device, DeviceCategory, DeviceStatus, HardwareComponentLink, User } from '../types';
 import { FACULTIES, LECTURE_HALLS, DEVICE_CATEGORIES } from '../data/mockData';
 import { formatDate } from '../utils';
+import { TELEGRAM_BOT_DISPLAY_NAME } from '../lib/telegramRoomQr';
+import { DesktopHardwarePanel } from './DesktopHardwarePanel';
+import {
+  buildDesktopAssetSerial,
+  computeHardwareFingerprint,
+  formatHardwareSpecsSummary,
+  getNextMachineSeqInRoom
+} from '../lib/pcHardwareProbe';
 import { 
   Plus, 
   Search, 
@@ -24,7 +32,10 @@ import {
   ArrowLeftRight,
   Archive,
   Download,
-  Upload
+  Upload,
+  Cpu,
+  Link2,
+  User as UserIcon
 } from 'lucide-react';
 
 interface DeviceManagementProps {
@@ -67,7 +78,7 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleExportCSV = () => {
-    const headers = ['Mã SN', 'Tên thiết bị', 'Loại', 'Khoa / Đơn vị', 'Giảng đường / Khu nhà', 'Phòng', 'Trạng thái', 'Ngày mua', 'Hạn bảo hành', 'Nhà cung cấp', 'Ghi chú', 'Thông số kỹ thuật'];
+    const headers = ['Mã SN', 'Tên thiết bị', 'Loại', 'Khoa / Đơn vị', 'Giảng đường / Khu nhà', 'Phòng', 'Trạng thái', 'Ngày mua', 'Hạn bảo hành', 'Nhà cung cấp', 'Ghi chú', 'Thông số kỹ thuật', 'Người sử dụng'];
     const rows = filteredDevices.map(d => [
       `"${d.serialNumber}"`,
       `"${d.name.replace(/"/g, '""')}"`,
@@ -80,7 +91,8 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
       `"${d.warrantyUntil}"`,
       `"${d.supplier.replace(/"/g, '""')}"`,
       `"${(d.notes || '').replace(/"/g, '""')}"`,
-      `"${(d.specs || '').replace(/"/g, '""')}"`
+      `"${(d.specs || '').replace(/"/g, '""')}"`,
+      `"${(d.assignedUser || '').replace(/"/g, '""')}"`
     ]);
 
     const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
@@ -151,6 +163,7 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
                 supplier: cols[9] || 'Nhà cung cấp',
                 notes: cols[10] || '',
                 specs: cols[11] || '',
+                assignedUser: cols[12] || '',
                 createdAt: new Date().toISOString(),
                 updatedAt: new Date().toISOString()
               });
@@ -268,6 +281,22 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
     return Array.from(map.values()).filter(s => s.total > 0 || availableLectureHalls.includes(s.hall));
   }, [devices, availableLectureHalls]);
 
+  const isUserAssignableCategory = (cat: string) => {
+    const normalized = (cat || '').trim().toLowerCase();
+    return (
+      normalized.includes('máy tính') ||
+      normalized.includes('máy in') ||
+      normalized.includes('máy scan') ||
+      normalized.includes('máy quét') ||
+      normalized.includes('photocopy') ||
+      normalized.includes('máy photo') ||
+      normalized.includes('printer') ||
+      normalized.includes('scanner') ||
+      normalized.includes('laptop') ||
+      /\bpc\b/.test(normalized)
+    );
+  };
+
   const [formData, setFormData] = useState({
     serialNumber: '',
     name: '',
@@ -279,9 +308,13 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
     purchaseDate: new Date().toISOString().split('T')[0],
     warrantyUntil: new Date(Date.now() + 365 * 86400000 * 2).toISOString().split('T')[0],
     supplier: '',
+    assignedUser: '',
     notes: '',
     specs: ''
   });
+
+  const [hardwareProfile, setHardwareProfile] = useState<HardwareComponentLink>({});
+  const [showPcLinker, setShowPcLinker] = useState(false);
 
   const resetForm = () => {
     setFormData({
@@ -295,9 +328,12 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
       purchaseDate: new Date().toISOString().split('T')[0],
       warrantyUntil: new Date(Date.now() + 365 * 86400000 * 2).toISOString().split('T')[0],
       supplier: '',
+      assignedUser: '',
       notes: '',
       specs: ''
     });
+    setHardwareProfile({});
+    setShowPcLinker(false);
     setEditingDeviceId(null);
     setIsAddingNewCategory(false);
     setNewCategoryName('');
@@ -320,9 +356,12 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
       purchaseDate: dev.purchaseDate,
       warrantyUntil: dev.warrantyUntil,
       supplier: dev.supplier,
+      assignedUser: dev.assignedUser || '',
       notes: dev.notes || '',
       specs: dev.specs || ''
     });
+    setHardwareProfile(dev.hardwareProfile ? { ...dev.hardwareProfile } : {});
+    setShowPcLinker(Boolean(dev.hardwareProfile || dev.category === 'Máy tính'));
     setIsAddingNewCategory(false);
     setNewCategoryName('');
     setIsAddingNewFaculty(false);
@@ -374,6 +413,33 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
       finalLectureHall = newLectureHallName.trim();
     }
 
+    const hasHardwareData = Object.entries(hardwareProfile).some(
+      ([k, v]) =>
+        !['collectionMethod', 'lastSyncedAt', 'linkedAssetCode', 'hardwareFingerprint'].includes(k) &&
+        typeof v === 'string' &&
+        v.trim() !== ''
+    );
+
+    const normalizedHw: HardwareComponentLink | undefined = hasHardwareData
+      ? {
+          ...Object.fromEntries(
+            Object.entries(hardwareProfile)
+              .filter(([, v]) => typeof v === 'string' && v.trim() !== '')
+              .map(([k, v]) => [k, String(v).trim()])
+          ),
+          hardwareFingerprint: computeHardwareFingerprint(hardwareProfile) || hardwareProfile.hardwareFingerprint || '',
+          linkedAssetCode: formData.serialNumber.trim(),
+          lastSyncedAt: new Date().toISOString()
+        }
+      : undefined;
+
+    const finalSpecs =
+      formData.specs.trim() || (normalizedHw ? formatHardwareSpecsSummary(normalizedHw) : '');
+
+    const trimmedAssignedUser = formData.assignedUser.trim();
+    const shouldKeepAssignedUser =
+      isUserAssignableCategory(finalCategory) || trimmedAssignedUser !== '';
+
     const payload = {
       serialNumber: formData.serialNumber.trim(),
       name: formData.name.trim(),
@@ -387,8 +453,14 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
       purchaseDate: formData.purchaseDate,
       warrantyUntil: formData.warrantyUntil,
       supplier: formData.supplier,
+      ...(shouldKeepAssignedUser
+        ? { assignedUser: trimmedAssignedUser }
+        : editingDeviceId
+          ? { assignedUser: '' }
+          : {}),
       notes: formData.notes,
-      specs: formData.specs
+      specs: finalSpecs,
+      ...(normalizedHw ? { hardwareProfile: normalizedHw } : {})
     };
 
     if (editingDeviceId) {
@@ -401,21 +473,47 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
     resetForm();
   };
 
-  // Generate unique random SN format
-  const generateRandomSN = () => {
-    const prefixes = ['SN-PJ', 'SN-AMP', 'SN-PC', 'SN-AC', 'SN-MIC', 'SN-IFP'];
-    const randomPref = prefixes[Math.floor(Math.random() * prefixes.length)];
-    const randomNum = Math.floor(1000 + Math.random() * 9000);
-    setFormData(prev => ({ ...prev, serialNumber: `${randomPref}-${randomNum}` }));
+  // Generate unique collision-free asset SN format (PC-MaPhong-STT)
+  const generateRandomSN = (targetRoom?: string, targetCategory?: string) => {
+    const activeRoom = targetRoom ?? formData.room;
+    const activeCategory =
+      targetCategory ?? (isAddingNewCategory ? newCategoryName : formData.category);
+    const nextSeq = getNextMachineSeqInRoom({
+      room: activeRoom,
+      devices,
+      excludeDeviceId: editingDeviceId
+    });
+    const generated = buildDesktopAssetSerial({
+      category: activeCategory,
+      room: activeRoom,
+      hostname: hardwareProfile.hostname,
+      biosSerial: hardwareProfile.biosSerial,
+      machineSeq: nextSeq,
+      existingSerials: devices.filter(d => d.id !== editingDeviceId).map(d => d.serialNumber),
+      pattern: 'pc_room_seq'
+    });
+    setFormData(prev => ({ ...prev, serialNumber: generated }));
+    if (Object.keys(hardwareProfile).length > 0) {
+      setHardwareProfile(prev => ({ ...prev, linkedAssetCode: generated }));
+    }
   };
 
   // Filtered devices list
   const filteredDevices = devices.filter(dev => {
+    const q = searchQuery.toLowerCase();
+    const hp = dev.hardwareProfile;
     const matchesSearch = 
-      dev.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      dev.serialNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      dev.location.room.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      dev.supplier.toLowerCase().includes(searchQuery.toLowerCase());
+      dev.name.toLowerCase().includes(q) ||
+      dev.serialNumber.toLowerCase().includes(q) ||
+      dev.location.room.toLowerCase().includes(q) ||
+      dev.supplier.toLowerCase().includes(q) ||
+      (dev.assignedUser || '').toLowerCase().includes(q) ||
+      (dev.specs || '').toLowerCase().includes(q) ||
+      (hp?.hostname || '').toLowerCase().includes(q) ||
+      (hp?.cpu || '').toLowerCase().includes(q) ||
+      (hp?.mainboard || '').toLowerCase().includes(q) ||
+      (hp?.biosSerial || '').toLowerCase().includes(q) ||
+      (hp?.hardwareFingerprint || '').toLowerCase().includes(q);
 
     const matchesLectureHall = selectedLectureHall === 'ALL' || dev.location.lectureHall === selectedLectureHall;
     const matchesStatus = selectedStatus === 'ALL' || dev.status === selectedStatus;
@@ -553,7 +651,7 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
             <button
               onClick={onOpenRoomQRPrint}
               className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-bold text-sky-900 transition shadow-xs active:scale-95"
-              title="Tạo & in mã QR theo Tên phòng + Giảng đường để báo hỏng nhanh qua Telegram @CSVC_DUE_bot"
+              title={`Tạo & in mã QR theo Tên phòng + Giảng đường để báo hỏng nhanh qua Telegram ${TELEGRAM_BOT_DISPLAY_NAME}`}
             >
               <QrCode className="h-4 w-4 shrink-0 text-sky-600" />
               <span>QR Phòng Học (Telegram)</span>
@@ -588,21 +686,65 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
       <div ref={formContainerRef}>
         {isFormOpen && (
           <div className="rounded-2xl bg-white p-6 shadow-xl border-2 border-slate-900 space-y-5 animate-fade-in">
-          <div className="flex items-center justify-between border-b border-slate-200 pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-4">
             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
               <Tag className="h-5 w-5 text-emerald-600" />
               {editingDeviceId ? 'Cập Nhật Thông Tin Thiết Bị' : 'Khai Báo Thiết Bị Mới'}
             </h3>
-            <button
-              onClick={() => {
-                setIsFormOpen(false);
-                resetForm();
-              }}
-              className="text-xs text-slate-400 hover:text-slate-600"
-            >
-              Hủy bỏ [X]
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showPcLinker;
+                  setShowPcLinker(next);
+                  if (next && formData.category !== 'Máy tính' && !editingDeviceId) {
+                    setFormData(prev => ({ ...prev, category: 'Máy tính' }));
+                    setIsAddingNewCategory(false);
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold border transition ${
+                  showPcLinker || formData.category === 'Máy tính'
+                    ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                    : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
+                }`}
+              >
+                <Cpu className="h-3.5 w-3.5" />
+                <span>{showPcLinker || formData.category === 'Máy tính' ? 'Đang bật: PC Lắp Ráp (Auto-Link)' : 'Khai báo PC lắp ráp (Tự lấy cấu hình)'}</span>
+              </button>
+              <button
+                onClick={() => {
+                  setIsFormOpen(false);
+                  resetForm();
+                }}
+                className="text-xs text-slate-400 hover:text-slate-600 px-2 py-1"
+              >
+                Hủy bỏ [X]
+              </button>
+            </div>
           </div>
+
+          {(showPcLinker || formData.category === 'Máy tính') && (
+            <DesktopHardwarePanel
+              devices={devices}
+              editingDeviceId={editingDeviceId}
+              serialNumber={formData.serialNumber}
+              deviceName={formData.name}
+              category={isAddingNewCategory ? newCategoryName : formData.category}
+              room={formData.room}
+              hardwareProfile={hardwareProfile}
+              onChangeHardwareProfile={setHardwareProfile}
+              onApplyLinkedAsset={(updates) => {
+                setFormData(prev => ({
+                  ...prev,
+                  ...(updates.serialNumber ? { serialNumber: updates.serialNumber } : {}),
+                  ...(updates.name ? { name: updates.name } : {}),
+                  ...(updates.specs !== undefined ? { specs: updates.specs } : {})
+                }));
+                setHardwareProfile(updates.hardwareProfile);
+              }}
+              onOpenExistingDevice={(existingDev) => handleOpenEdit(existingDev)}
+            />
+          )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -636,9 +778,9 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={generateRandomSN}
+                    onClick={() => generateRandomSN()}
                     className="rounded-xl bg-slate-100 px-2.5 py-2 text-slate-600 hover:bg-slate-200 transition text-xs shrink-0"
-                    title="Tạo mã SN ngẫu nhiên"
+                    title="Tự động sinh mã theo cấu trúc PC-Mã phòng-STT"
                   >
                     <Sparkles className="h-3.5 w-3.5 text-slate-500" />
                   </button>
@@ -696,7 +838,11 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
                 ) : (
                   <select
                     value={formData.category}
-                    onChange={(e) => setFormData(prev => ({ ...prev, category: e.target.value as DeviceCategory }))}
+                    onChange={(e) => {
+                      const nextCat = e.target.value as DeviceCategory;
+                      setFormData(prev => ({ ...prev, category: nextCat }));
+                      if (nextCat === 'Máy tính') setShowPcLinker(true);
+                    }}
                     className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-200 bg-white"
                   >
                     {availableCategories.map(cat => (
@@ -795,7 +941,28 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
                   type="text"
                   required
                   value={formData.room}
-                  onChange={(e) => setFormData(prev => ({ ...prev, room: e.target.value }))}
+                  onChange={(e) => {
+                    const nextRoom = e.target.value;
+                    setFormData(prev => {
+                      const shouldAutoUpdateSn =
+                        !editingDeviceId &&
+                        (prev.category === 'Máy tính' || showPcLinker) &&
+                        /^PC-[A-Z0-9]+-\d+$/i.test(prev.serialNumber.trim());
+                      if (shouldAutoUpdateSn) {
+                        const nextSeq = getNextMachineSeqInRoom({ room: nextRoom, devices });
+                        const nextSn = buildDesktopAssetSerial({
+                          category: prev.category,
+                          room: nextRoom,
+                          machineSeq: nextSeq,
+                          existingSerials: devices.map(d => d.serialNumber),
+                          pattern: 'pc_room_seq'
+                        });
+                        setHardwareProfile(hp => ({ ...hp, linkedAssetCode: nextSn }));
+                        return { ...prev, room: nextRoom, serialNumber: nextSn };
+                      }
+                      return { ...prev, room: nextRoom };
+                    });
+                  }}
                   placeholder="ví dụ: Phòng A101"
                   className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-200"
                 />
@@ -846,7 +1013,7 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
               </div>
 
               {/* Supplier */}
-              <div className="sm:col-span-2">
+              <div className={isUserAssignableCategory(isAddingNewCategory ? newCategoryName : formData.category) || formData.assignedUser.trim() !== '' ? 'sm:col-span-1' : 'sm:col-span-2'}>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Nhà Cung Cấp / Đơn Vị Cung Cấp
                 </label>
@@ -858,6 +1025,24 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
                   className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-200"
                 />
               </div>
+
+              {/* Assigned User (for Máy tính, Máy in, Máy scan) */}
+              {(isUserAssignableCategory(isAddingNewCategory ? newCategoryName : formData.category) || formData.assignedUser.trim() !== '') && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1.5">
+                    <UserIcon className="h-3.5 w-3.5 text-blue-600" />
+                    <span>Người Sử Dụng</span>
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={150}
+                    value={formData.assignedUser}
+                    onChange={(e) => setFormData(prev => ({ ...prev, assignedUser: e.target.value }))}
+                    placeholder="ví dụ: Nguyễn Văn A - Phòng Đào tạo"
+                    className="w-full rounded-xl border border-blue-300 bg-blue-50/30 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200"
+                  />
+                </div>
+              )}
 
               {/* Specifications */}
               <div className="sm:col-span-3">
@@ -1154,12 +1339,24 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
                           <span className="block mt-0.5 pl-2 border-l border-slate-200 not-italic text-slate-600 font-semibold">{dev.specs}</span>
                         </p>
                       )}
-                      <div className="flex items-center gap-1.5 mt-1">
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
                         <span className="font-mono text-[11px] font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
                           {dev.serialNumber}
                         </span>
+                        {dev.hardwareProfile?.hardwareFingerprint && (
+                          <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                            <Link2 className="h-2.5 w-2.5" />
+                            {dev.hardwareProfile.hostname || dev.hardwareProfile.hardwareFingerprint}
+                          </span>
+                        )}
                         <span className="text-[10px] text-slate-400 truncate max-w-[130px]">{dev.supplier}</span>
                       </div>
+                      {dev.assignedUser && (
+                        <div className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 border border-indigo-200">
+                          <UserIcon className="h-3 w-3 shrink-0" />
+                          <span>Người sử dụng: {dev.assignedUser}</span>
+                        </div>
+                      )}
                     </div>
                   </div>
                   <div>
@@ -1319,10 +1516,19 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
                           Thông số: {dev.specs}
                         </div>
                       )}
-                      <div className="flex items-center gap-1.5 mt-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1 min-w-0">
                         <span className="font-mono text-[11px] font-bold text-slate-900 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 shrink-0">
                           {dev.serialNumber}
                         </span>
+                        {dev.hardwareProfile && (dev.hardwareProfile.hostname || dev.hardwareProfile.hardwareFingerprint) && (
+                          <span
+                            className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200 shrink-0"
+                            title={`Đã liên kết phần cứng: ${dev.hardwareProfile.hostname || ''} ${dev.hardwareProfile.biosSerial || ''} (${dev.hardwareProfile.hardwareFingerprint || ''})`}
+                          >
+                            <Link2 className="h-2.5 w-2.5" />
+                            {dev.hardwareProfile.hostname || dev.hardwareProfile.hardwareFingerprint}
+                          </span>
+                        )}
                         <span className="text-[11px] text-slate-400 truncate" title={dev.supplier}>Nguồn: {dev.supplier}</span>
                       </div>
                     </td>
@@ -1337,6 +1543,12 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
                         <MapPin className="h-3 w-3 text-emerald-600 shrink-0" />
                         <span className="truncate">{dev.location.lectureHall} - <strong className="text-emerald-700">{dev.location.room}</strong></span>
                       </div>
+                      {dev.assignedUser && (
+                        <div className="text-[11px] text-indigo-700 font-semibold flex items-center gap-1 mt-0.5 truncate" title={`Người sử dụng: ${dev.assignedUser}`}>
+                          <UserIcon className="h-3 w-3 text-indigo-500 shrink-0" />
+                          <span className="truncate">{dev.assignedUser}</span>
+                        </div>
+                      )}
                     </td>
 
                     {/* Category */}

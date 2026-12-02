@@ -16,7 +16,7 @@
     },
     "Device": {
       "title": "Device",
-      "description": "Hardware device",
+      "description": "Hardware device with optional linked desktop PC hardware profile",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
@@ -27,6 +27,17 @@
         "purchaseDate": { "type": "string" },
         "warrantyUntil": { "type": "string" },
         "supplier": { "type": "string" },
+        "specs": { "type": "string" },
+        "notes": { "type": "string" },
+        "assignedUser": {
+          "type": "string",
+          "maxLength": 150,
+          "description": "Assigned user for computers, printers, and scanners"
+        },
+        "hardwareProfile": {
+          "type": "object",
+          "description": "Linked desktop hardware components (CPU, RAM, Mainboard, Storage, BIOS Serial, Hostname, OS, GPU, Hardware Fingerprint, Asset Code)"
+        },
         "createdAt": { "type": "string" },
         "updatedAt": { "type": "string" }
       },
@@ -49,6 +60,62 @@
         "createdAt": { "type": "string" }
       },
       "required": ["id", "deviceId", "deviceSn", "deviceName", "inventoryDate", "auditorName", "status", "locationStatus", "createdAt"]
+    },
+    "IncidentReport": {
+      "title": "IncidentReport",
+      "description": "Classroom equipment incident ticket with AI classification, technician recommendation, and repair history",
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string" },
+        "deviceSn": { "type": "string" },
+        "deviceName": { "type": "string" },
+        "reporterName": { "type": "string" },
+        "faculty": { "type": "string" },
+        "lectureHall": { "type": "string" },
+        "room": { "type": "string" },
+        "severity": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "status": { "type": "string", "enum": ["open", "in_progress", "resolved"] },
+        "faultCondition": { "type": "string" },
+        "description": { "type": "string" },
+        "roomType": { "type": "string", "enum": ["classroom", "department"] },
+        "assignedUser": { "type": "string" },
+        "reportedAt": { "type": "string" },
+        "resolvedAt": { "type": "string" },
+        "resolutionNotes": { "type": "string" },
+        "acceptedBy": { "type": "string" },
+        "acceptedAt": { "type": "string" },
+        "aiCategory": { "type": "string" },
+        "aiDetectedRoom": { "type": "string" },
+        "aiDetectedDevice": { "type": "string" },
+        "aiSeverityReason": { "type": "string" },
+        "aiConfidence": { "type": "number" },
+        "aiSuggestedSolution": { "type": "string" },
+        "recommendedTechnician": { "type": "string" },
+        "recommendationReason": { "type": "string" }
+      },
+      "required": ["deviceId", "deviceSn", "deviceName", "reporterName", "faculty", "room", "severity", "status", "description", "reportedAt"]
+    },
+    "KnowledgeBaseEntry": {
+      "title": "KnowledgeBaseEntry",
+      "description": "AI training knowledge base rule for fault classification, troubleshooting, and technician assignment",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "faultCategory": { "type": "string", "maxLength": 120 },
+        "deviceCategory": { "type": "string", "maxLength": 120 },
+        "symptoms": { "type": "string", "maxLength": 1500 },
+        "keywords": { "type": "array" },
+        "severityHint": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "preferredTechnician": { "type": "string", "maxLength": 120 },
+        "solutionSteps": { "type": "string", "maxLength": 3000 },
+        "sampleReport": { "type": "string", "maxLength": 600 },
+        "isActive": { "type": "boolean" },
+        "usageCount": { "type": "integer" },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["title", "faultCategory", "deviceCategory", "symptoms", "keywords", "severityHint", "solutionSteps", "isActive", "usageCount", "createdBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -63,6 +130,14 @@
     "/inventories/{inventoryId}": {
       "schema": { "$ref": "InventoryRecord" },
       "description": "Equipment inventory check records"
+    },
+    "/incidents/{incidentId}": {
+      "schema": { "$ref": "IncidentReport" },
+      "description": "Equipment incident reports with AI triage and repair history"
+    },
+    "/ai_knowledge_base/{kbId}": {
+      "schema": { "$ref": "KnowledgeBaseEntry" },
+      "description": "Knowledge base rules used to ground and train AI fault analysis"
     }
   }
 }

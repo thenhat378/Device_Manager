@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { User, UserRole } from '../types';
 import { DUELogo } from './DUELogo';
+import { TELEGRAM_BOT_DISPLAY_NAME, TELEGRAM_BOT_LINK } from '../lib/telegramRoomQr';
 import { 
   Camera, 
   LogOut, 
@@ -301,15 +302,15 @@ export const Header: React.FC<HeaderProps> = ({
             {/* Telegram Bot Button */}
             {currentUser && (
               <a
-                href="https://t.me/CSVC_DUE_bot"
+                href={TELEGRAM_BOT_LINK}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={`flex items-center gap-1.5 rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-xs font-bold whitespace-nowrap shrink-0 transition active:scale-95 ${styles.telegramBtn}`}
-                title="Kênh Telegram Kỹ thuật CSVC: @CSVC_DUE_bot"
+                title={`Kênh Telegram Kỹ thuật CSVC: ${TELEGRAM_BOT_DISPLAY_NAME}`}
                 id="header-telegram-btn"
               >
                 <Send className={`h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 ${styles.telegramIcon}`} />
-                <span className="hidden xl:inline font-mono">@CSVC_DUE_bot</span>
+                <span className="hidden xl:inline">{TELEGRAM_BOT_DISPLAY_NAME}</span>
               </a>
             )}
 
