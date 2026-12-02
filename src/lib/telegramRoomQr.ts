@@ -26,20 +26,15 @@ export const STANDARD_DEPARTMENT_EQUIPMENT = [
 ] as const;
 
 export const STANDARD_FAULT_CONDITIONS = [
-  'Không hoạt động',
+  'Không lên / không hoạt động',
   'Hoạt động bất thường',
-  'Có tiếng ồn / rung',
-  'Hư hỏng vật lý',
-  'Sự cố khác'
+  'Hư hỏng vật lý'
 ] as const;
 
 export const STANDARD_DEPARTMENT_FAULT_CONDITIONS = [
-  'Đổ mực',
-  'Không hoạt động',
-  'Hoạt động bất thường',
-  'Có tiếng ồn / rung',
-  'Hư hỏng vật lý',
-  'Sự cố khác'
+  'Đổ mực / hết mực',
+  'Không lên / không hoạt động',
+  'Hoạt động bất thường'
 ] as const;
 
 export interface DeviceFaultPresetGroup {
@@ -55,23 +50,16 @@ export const DEVICE_FAULT_CONDITION_GROUPS: Record<string, DeviceFaultPresetGrou
     conditions: [
       'Không lên',
       'Không kết nối được',
-      'Kết nối không xuất tín hiệu',
-      'Hình ảnh mờ / sai màu / chớp tắt',
-      'Báo đèn đỏ / quá nhiệt',
-      'Hư hỏng vật lý / điều khiển hỏng',
-      'Sự cố khác'
+      'Kết nối không xuất tín hiệu'
     ]
   },
   screen: {
     groupKey: 'screen',
     groupLabel: 'Màn chiếu',
     conditions: [
-      'Không kéo xuống / không cuộn lên được',
-      'Động cơ điện không hoạt động',
-      'Kẹt màn / lệch trục',
-      'Rách / nhăn / bẩn màn chiếu',
-      'Remote / công tắc không hoạt động',
-      'Sự cố khác'
+      'Không kéo xuống / cuộn lên được',
+      'Động cơ / remote không hoạt động',
+      'Kẹt màn / rách màn chiếu'
     ]
   },
   cable: {
@@ -80,10 +68,7 @@ export const DEVICE_FAULT_CONDITION_GROUPS: Record<string, DeviceFaultPresetGrou
     conditions: [
       'Không nhận tín hiệu',
       'Tín hiệu chập chờn / mất màu',
-      'Lỏng đầu cắm / gãy chân HDMI-VGA',
-      'Đứt dây / hư hỏng vật lý',
-      'Thiếu dây cáp kết nối',
-      'Sự cố khác'
+      'Lỏng đầu cắm / đứt cáp'
     ]
   },
   audio: {
@@ -92,10 +77,7 @@ export const DEVICE_FAULT_CONDITION_GROUPS: Record<string, DeviceFaultPresetGrou
     conditions: [
       'Không có âm thanh',
       'Âm thanh rè / hú / nhiễu',
-      'Micro không bắt tiếng / hết pin',
-      'Amply không lên nguồn',
-      'Mất kết nối giữa micro và loa',
-      'Sự cố khác'
+      'Micro không bắt tiếng / hết pin'
     ]
   },
   display: {
@@ -104,10 +86,7 @@ export const DEVICE_FAULT_CONDITION_GROUPS: Record<string, DeviceFaultPresetGrou
     conditions: [
       'Không lên màn hình',
       'Không nhận tín hiệu đầu vào',
-      'Màn hình bị sọc / điểm chết / nhấp nháy',
-      'Mất màu / lệch khung hình',
-      'Cảm ứng / điều khiển không hoạt động',
-      'Sự cố khác'
+      'Màn hình bị sọc / nhấp nháy'
     ]
   },
   ac: {
@@ -116,23 +95,16 @@ export const DEVICE_FAULT_CONDITION_GROUPS: Record<string, DeviceFaultPresetGrou
     conditions: [
       'Không lên nguồn',
       'Chạy nhưng không mát',
-      'Chảy nước dàn lạnh',
-      'Kêu to / rung mạnh',
-      'Báo lỗi đèn nhấp nháy',
-      'Hỏng remote / không nhận điều khiển',
-      'Sự cố khác'
+      'Chảy nước dàn lạnh'
     ]
   },
   electrical: {
     groupKey: 'electrical',
     groupLabel: 'Thiết bị điện',
     conditions: [
-      'Mất điện / nhảy CB (Aptomat)',
+      'Mất điện / nhảy CB',
       'Đèn không sáng / nhấp nháy',
-      'Quạt không quay / quay yếu',
-      'Ổ cắm lỏng / chập cháy / có mùi khét',
-      'Công tắc bị hỏng / kẹt',
-      'Sự cố khác'
+      'Quạt không quay / ổ cắm hỏng'
     ]
   },
   furniture: {
@@ -141,9 +113,7 @@ export const DEVICE_FAULT_CONDITION_GROUPS: Record<string, DeviceFaultPresetGrou
     conditions: [
       'Gãy chân / bung mối hàn',
       'Lỏng ốc vít / lung lay',
-      'Mặt bàn / ghế nứt vỡ',
-      'Bản lề / ngăn kéo hỏng',
-      'Sự cố khác'
+      'Mặt bàn / ghế nứt vỡ'
     ]
   },
   computer: {
@@ -151,12 +121,8 @@ export const DEVICE_FAULT_CONDITION_GROUPS: Record<string, DeviceFaultPresetGrou
     groupLabel: 'Máy tính',
     conditions: [
       'Không lên nguồn',
-      'Lên nguồn nhưng không lên màn hình',
-      'Lỗi Windows / treo máy / màn hình xanh',
-      'Không kết nối được mạng / Wi-Fi',
-      'Hỏng chuột / bàn phím / cổng USB',
-      'Chạy chậm / nghi nhiễm virus',
-      'Sự cố khác'
+      'Lên nguồn không lên màn hình',
+      'Lỗi Windows / không vào được mạng'
     ]
   },
   printer: {
@@ -164,12 +130,8 @@ export const DEVICE_FAULT_CONDITION_GROUPS: Record<string, DeviceFaultPresetGrou
     groupLabel: 'Máy in',
     conditions: [
       'Đổ mực / hết mực',
-      'Kẹt giấy',
-      'Không kết nối được máy tính / in mạng',
-      'Bản in mờ / sọc đen / lem mực',
-      'Không kéo được giấy',
-      'Không lên nguồn / báo lỗi đèn đỏ',
-      'Sự cố khác'
+      'Kẹt giấy / không kéo giấy',
+      'Không kết nối / không in được'
     ]
   },
   scanner: {
@@ -177,11 +139,8 @@ export const DEVICE_FAULT_CONDITION_GROUPS: Record<string, DeviceFaultPresetGrou
     groupLabel: 'Máy scan',
     conditions: [
       'Không kết nối được máy tính',
-      'Không kéo giấy / kẹt giấy',
-      'Bản scan bị sọc / mờ / lệch',
-      'Không lên nguồn',
-      'Lỗi phần mềm / driver scan',
-      'Sự cố khác'
+      'Kẹt giấy / không kéo giấy',
+      'Bản scan bị sọc / mờ'
     ]
   },
   photocopier: {
@@ -190,11 +149,7 @@ export const DEVICE_FAULT_CONDITION_GROUPS: Record<string, DeviceFaultPresetGrou
     conditions: [
       'Đổ mực / hết mực',
       'Kẹt giấy',
-      'Bản photo mờ / sọc / đen nền',
-      'Không in / scan qua mạng được',
-      'Báo mã lỗi trên màn hình',
-      'Không lên nguồn',
-      'Sự cố khác'
+      'Bản photo mờ / sọc / báo lỗi'
     ]
   },
   network: {
@@ -202,10 +157,8 @@ export const DEVICE_FAULT_CONDITION_GROUPS: Record<string, DeviceFaultPresetGrou
     groupLabel: 'Thiết bị Mạng',
     conditions: [
       'Mất kết nối Internet / Wi-Fi',
-      'Mạng chập chờn / tốc độ chậm',
-      'Không nhận dây mạng LAN',
-      'Thiết bị mạng không lên nguồn',
-      'Sự cố khác'
+      'Mạng chập chờn / chậm',
+      'Không nhận dây mạng LAN'
     ]
   }
 };

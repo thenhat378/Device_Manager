@@ -232,33 +232,64 @@ test('buildRoomWebReportLink and parseScannedQrPayload round-trip room, hall, fa
   assert.equal(parsedClass.roomType, 'classroom');
 });
 
-test('getFaultConditionsForDevice returns tailored fault conditions per device type', () => {
+test('getFaultConditionsForDevice returns exactly 3 essential fault conditions per device type', () => {
   const projectorPreset = getFaultConditionsForDevice({ deviceName: 'Máy chiếu' });
   assert.equal(projectorPreset.groupKey, 'projector');
-  assert.ok(projectorPreset.conditions.includes('Không lên'));
-  assert.ok(projectorPreset.conditions.includes('Không kết nối được'));
-  assert.ok(projectorPreset.conditions.includes('Kết nối không xuất tín hiệu'));
+  assert.equal(projectorPreset.conditions.length, 3);
+  assert.deepEqual(projectorPreset.conditions, [
+    'Không lên',
+    'Không kết nối được',
+    'Kết nối không xuất tín hiệu'
+  ]);
 
   const sonyProjector = getFaultConditionsForDevice({
     deviceName: 'Máy chiếu Sony VPL-EX433',
     category: 'Máy chiếu'
   });
   assert.equal(sonyProjector.groupKey, 'projector');
+  assert.equal(sonyProjector.conditions.length, 3);
 
   const printer = getFaultConditionsForDevice({ deviceName: 'Máy in HP LaserJet' });
   assert.equal(printer.groupKey, 'printer');
+  assert.equal(printer.conditions.length, 3);
   assert.ok(printer.conditions.includes('Đổ mực / hết mực'));
-  assert.ok(printer.conditions.includes('Kẹt giấy'));
 
   const ac = getFaultConditionsForDevice({ deviceName: 'Điều hoà' });
   assert.equal(ac.groupKey, 'ac');
+  assert.equal(ac.conditions.length, 3);
   assert.ok(ac.conditions.includes('Chạy nhưng không mát'));
   assert.ok(ac.conditions.includes('Chảy nước dàn lạnh'));
 
   const pc = getFaultConditionsForDevice({ deviceName: 'PC Intel I5', category: 'Máy tính' });
   assert.equal(pc.groupKey, 'computer');
-  assert.ok(pc.conditions.includes('Lên nguồn nhưng không lên màn hình'));
+  assert.equal(pc.conditions.length, 3);
+  assert.ok(pc.conditions.includes('Lên nguồn không lên màn hình'));
 
-  const fallback = getFaultConditionsForDevice({ roomType: 'classroom' });
-  assert.equal(fallback.groupKey, 'general');
+  const fallbackClass = getFaultConditionsForDevice({ roomType: 'classroom' });
+  assert.equal(fallbackClass.groupKey, 'general');
+  assert.equal(fallbackClass.conditions.length, 3);
+
+  const fallbackDept = getFaultConditionsForDevice({ roomType: 'department' });
+  assert.equal(fallbackDept.groupKey, 'general');
+  assert.equal(fallbackDept.conditions.length, 3);
+
+  const allDeviceNames = [
+    'Máy chiếu',
+    'Màn chiếu',
+    'Cáp tín hiệu',
+    'Âm thanh',
+    'Màn hình Led HT',
+    'Điều hoà',
+    'Thiết bị điện',
+    'Bàn ghế',
+    'Máy tính',
+    'Máy in',
+    'Máy scan',
+    'Máy photocopy',
+    'Thiết bị Mạng'
+  ];
+  for (const name of allDeviceNames) {
+    const group = getFaultConditionsForDevice({ deviceName: name });
+    assert.equal(group.conditions.length, 3, `Expected 3 conditions for ${name}`);
+  }
 });

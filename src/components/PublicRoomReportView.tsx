@@ -225,7 +225,6 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
       roomType: initialRoomType || readRoomTypeFromUrl()
     })
   );
-  const [roomDevices, setRoomDevices] = useState<RoomDeviceItem[]>([]);
   const [isResolving, setIsResolving] = useState<boolean>(hasInitialContext);
 
   // Scanner & catalog state
@@ -563,7 +562,6 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
     setResolvedHall(params.lectureHall);
     setResolvedFaculty(params.faculty || params.lectureHall || 'Phòng Cơ sở vật chất');
     setLocationKind(kind);
-    setRoomDevices(params.devices);
     setSeverity('medium');
     setSelectedCondition('');
     setDescriptionNotes('');
@@ -925,10 +923,7 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
               </h1>
               <p className="text-xs text-slate-500 truncate mt-0.5">
                 {viewMode === 'chat' && resolvedRoom
-                  ? [
-                      resolvedHall || resolvedFaculty,
-                      roomDevices.length > 0 ? `${roomDevices.length} thiết bị` : 'Không cần đăng nhập'
-                    ]
+                  ? [resolvedHall || resolvedFaculty, 'Không cần đăng nhập']
                       .filter(Boolean)
                       .join(' · ')
                   : 'Quét mã vạch / QR dán tại phòng · Không cần đăng nhập'}
@@ -1460,11 +1455,6 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
                           </span>
                         </div>
                       </div>
-                      {roomDevices.length > 0 && (
-                        <p className="text-xs text-slate-500 tabular-nums pt-0.5">
-                          Có {roomDevices.length} thiết bị đã gắn mã tại vị trí này
-                        </p>
-                      )}
                     </div>
                   </div>
 
@@ -1516,61 +1506,7 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
                         )}
                       </div>
 
-                      {roomDevices.length > 0 && (
-                        <div className="space-y-1.5">
-                          <p className="text-xs font-medium text-slate-500">
-                            Thiết bị định danh tại {resolvedRoom}
-                          </p>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            {roomDevices.map(dev => {
-                              const isSelected = selectedDevice?.id === dev.id;
-                              return (
-                                <button
-                                  key={dev.id}
-                                  type="button"
-                                  onClick={() => {
-                                    setIsCustomDeviceMode(false);
-                                    setSelectedDevice({
-                                      id: dev.id,
-                                      name: dev.name,
-                                      serialNumber: dev.serialNumber || 'N/A',
-                                      category: dev.category || '',
-                                      assignedUser: dev.assignedUser || ''
-                                    });
-                                  }}
-                                  className={`min-h-[46px] text-left px-3.5 py-2.5 rounded-xl border transition flex items-center justify-between gap-2 ${
-                                    isSelected
-                                      ? 'bg-[#0F4C81] text-white border-[#0F4C81]'
-                                      : 'bg-slate-50/70 border-slate-200 hover:border-[#0F4C81] text-slate-900'
-                                  }`}
-                                >
-                                  <div className="min-w-0">
-                                    <div className="text-sm font-semibold truncate">{dev.name}</div>
-                                    <div
-                                      className={`text-xs truncate ${
-                                        isSelected ? 'text-sky-100' : 'text-slate-500'
-                                      }`}
-                                    >
-                                      {dev.serialNumber && dev.serialNumber !== 'N/A'
-                                        ? `SN: ${dev.serialNumber}`
-                                        : dev.category || (locationKind === 'department' ? 'Thiết bị phòng ban' : 'Thiết bị phòng học')}
-                                      {dev.assignedUser ? ` · ${dev.assignedUser}` : ''}
-                                    </div>
-                                  </div>
-                                  {isSelected && <Check className="h-4 w-4 shrink-0" />}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-
                       <div className="space-y-2">
-                        {roomDevices.length > 0 && (
-                          <p className="text-xs font-medium text-slate-500">
-                            Hoặc chọn nhanh nhóm thiết bị có sẵn
-                          </p>
-                        )}
                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                           {activeEquipmentPresets.map(item => {
                             const isSelected =

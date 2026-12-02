@@ -960,17 +960,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
 
     const buttons: Array<Array<{ text: string; callback_data: string }>> = [];
 
-    // Show registered devices in this room/department first (up to 6)
-    devicesInRoom.slice(0, 6).forEach((dev, idx) => {
-      buttons.push([
-        {
-          text: `📟 ${dev.name}${dev.serialNumber && dev.serialNumber !== 'N/A' ? ` (${dev.serialNumber})` : ''}`.slice(0, 60),
-          callback_data: `qrdev:idx:${idx}`
-        }
-      ]);
-    });
-
-    // Standard presets for Department or Classroom in pairs
+    // Standard equipment type presets for Department or Classroom in pairs
     const presets = getEquipmentPresetsForType(roomType);
     for (let i = 0; i < presets.length; i += 2) {
       const row: Array<{ text: string; callback_data: string }> = [];
