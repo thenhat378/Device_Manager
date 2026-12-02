@@ -1,22 +1,31 @@
 import React, { useState, useEffect } from 'react';
 import { User, UserRole } from '../types';
-import { INITIAL_USERS, FACULTIES } from '../data/mockData';
+import { FACULTIES } from '../data/mockData';
 import { DUELogo } from './DUELogo';
-import { Lock, Mail, ArrowRight, CheckCircle2, Phone, UserPlus, LogIn, Building2, User as UserIcon, Wrench } from 'lucide-react';
-import { getAvatarUrl } from '../utils';
+import {
+  Lock,
+  ArrowRight,
+  CheckCircle2,
+  UserPlus,
+  LogIn,
+  Building2,
+  User as UserIcon,
+  Wrench,
+  Eye,
+  EyeOff,
+  ShieldCheck,
+  Loader2,
+  Info
+} from 'lucide-react';
+import { validateRegistrationName, validatePasswordStrength } from '../utils/authUtils';
 
 interface LoginFormProps {
-  onLoginSuccess: (user: User) => void;
+  onLoginSuccess: (user: User, authToken: string) => void;
   faculties?: string[];
   onOpenQuickReport?: () => void;
 }
 
-interface StoredAccount {
-  user: User;
-  passwordHash: string;
-}
-
-const LOCAL_STORAGE_USERS_KEY = 'DUE_REGISTERED_USERS_V1';
+type AuthMode = 'login' | 'register' | 'bootstrap_admin' | 'forgot';
 
 export const LoginForm: React.FC<LoginFormProps> = ({
   onLoginSuccess,
@@ -24,290 +33,176 @@ export const LoginForm: React.FC<LoginFormProps> = ({
   onOpenQuickReport
 }) => {
   const facultyList = faculties && faculties.length > 0 ? faculties : FACULTIES;
-  const [isRegistering, setIsRegistering] = useState(false);
-  const [isForgotPassword, setIsForgotPassword] = useState(false);
-  
-  // Form fields
-  const [identifier, setIdentifier] = useState(''); // Email or Phone number
-  const [fullName, setFullName] = useState('');
+  const [mode, setMode] = useState<AuthMode>('login');
+
+  // Server auth status (for one-time first-run admin claim)
+  const [adminConfigured, setAdminConfigured] = useState<boolean>(true);
+  const [statusLoaded, setStatusLoaded] = useState<boolean>(false);
+
+  // Form fields (NO email — login uses the exact registered name)
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [selectedRole, setSelectedRole] = useState<UserRole>('staff');
-  const [selectedFaculty, setSelectedFaculty] = useState<string>(facultyList[0] || 'Phòng Cơ sở vật chất');
-  
-  // Forgot password fields
-  const [forgotIdentifier, setForgotIdentifier] = useState('');
-  const [forgotNewPassword, setForgotNewPassword] = useState('');
-  const [forgotConfirmPassword, setForgotConfirmPassword] = useState('');
-  const [forgotErrorMsg, setForgotErrorMsg] = useState('');
-  const [forgotSuccessMsg, setForgotSuccessMsg] = useState('');
+  const [selectedRole, setSelectedRole] = useState<Exclude<UserRole, 'admin'>>('staff');
+  const [selectedFaculty, setSelectedFaculty] = useState<string>(
+    facultyList[0] || 'Phòng Cơ sở vật chất'
+  );
+  const [showPassword, setShowPassword] = useState(false);
 
-  const [loginMethod, setLoginMethod] = useState<'email' | 'phone'>('email');
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
-  const detectRoleFromEmail = (emailStr: string): UserRole => {
-    const lower = emailStr.toLowerCase().trim();
-    const stored = getStoredAccounts();
-    const matchS = stored.find(s => s.user.email.toLowerCase() === lower);
-    if (matchS) return matchS.user.role;
-
-    const matchI = INITIAL_USERS.find(u => u.email.toLowerCase() === lower);
-    if (matchI) return matchI.role;
-
-    if (lower.includes('admin') || lower.startsWith('admin')) {
-      return 'admin';
-    }
-    if (lower.includes('tech') || lower.includes('kythuat') || lower.startsWith('tech')) {
-      return 'technician';
-    }
-
-    return 'staff';
-  };
-
   useEffect(() => {
-    if (!isRegistering && loginMethod === 'email' && identifier.trim()) {
-      const detected = detectRoleFromEmail(identifier);
-      setSelectedRole(detected);
-    }
-  }, [identifier, isRegistering, loginMethod]);
+    let active = true;
+    fetch('/api/auth/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        setAdminConfigured(Boolean(data.adminConfigured));
+        setStatusLoaded(true);
+      })
+      .catch(() => {
+        if (active) setStatusLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  // Switch tabs reset
-  const handleSwitchTab = (toRegister: boolean) => {
-    setIsRegistering(toRegister);
-    setIsForgotPassword(false);
+  const switchMode = (nextMode: AuthMode) => {
+    setMode(nextMode);
     setErrorMsg('');
     setSuccessMsg('');
-    setFullName('');
-    setIdentifier('');
     setPassword('');
     setConfirmPassword('');
-    if (toRegister && selectedRole === 'admin') {
-      setSelectedRole('staff');
+    setShowPassword(false);
+    if (nextMode === 'bootstrap_admin' && !username.trim()) {
+      setUsername('Quản trị viên');
+    } else if (nextMode !== 'bootstrap_admin' && username === 'Quản trị viên') {
+      setUsername('');
     }
   };
 
-  const getStoredAccounts = (): StoredAccount[] => {
-    try {
-      const stored = localStorage.getItem(LOCAL_STORAGE_USERS_KEY);
-      return stored ? JSON.parse(stored) : [];
-    } catch {
-      return [];
-    }
-  };
-
-  const saveStoredAccount = (account: StoredAccount) => {
-    try {
-      const current = getStoredAccounts();
-      const updated = [...current, account];
-      localStorage.setItem(LOCAL_STORAGE_USERS_KEY, JSON.stringify(updated));
-    } catch (e) {
-      console.error('Error saving account:', e);
-    }
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setErrorMsg('');
     setSuccessMsg('');
 
-    const trimmedId = identifier.trim();
+    const trimmedName = username.trim().replace(/\s+/g, ' ');
 
-    if (!trimmedId) {
-      setErrorMsg(loginMethod === 'phone' ? 'Vui lòng nhập số điện thoại.' : 'Vui lòng nhập địa chỉ email.');
+    if (mode === 'login') {
+      if (!trimmedName) {
+        setErrorMsg('Vui lòng nhập tên đăng nhập (tên đã đăng ký).');
+        return;
+      }
+      if (!password) {
+        setErrorMsg('Vui lòng nhập mật khẩu.');
+        return;
+      }
+
+      setIsSubmitting(true);
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: trimmedName, password })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setErrorMsg(data.error || 'Tên đăng nhập hoặc mật khẩu không đúng.');
+          return;
+        }
+        onLoginSuccess(data.user, data.token);
+      } catch {
+        setErrorMsg('Không thể kết nối tới máy chủ xác thực. Vui lòng thử lại.');
+      } finally {
+        setIsSubmitting(false);
+      }
       return;
     }
 
-    if (loginMethod === 'phone') {
-      const phoneRegex = /^[0-9+\s\-]{9,15}$/;
-      if (!phoneRegex.test(trimmedId)) {
-        setErrorMsg('Số điện thoại không hợp lệ (cần từ 9 - 12 chữ số).');
-        return;
-      }
-    } else {
-      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!emailRegex.test(trimmedId)) {
-        setErrorMsg('Địa chỉ Email không đúng định dạng (VD: cb@due.edu.vn).');
-        return;
-      }
-    }
-
-    if (!password) {
-      setErrorMsg('Vui lòng nhập mật khẩu.');
-      return;
-    }
-    if (password.length < 4) {
-      setErrorMsg('Mật khẩu phải chứa ít nhất 4 ký tự.');
+    // Registration or First-Run Admin Setup
+    const nameValidation = validateRegistrationName(trimmedName);
+    if (!nameValidation.valid) {
+      setErrorMsg(nameValidation.error || 'Tên đăng ký không hợp lệ.');
       return;
     }
 
-    // REGISTRATION WORKFLOW
-    if (isRegistering) {
-      if (!fullName.trim()) {
-        setErrorMsg('Vui lòng nhập họ và tên của cán bộ / kỹ thuật viên.');
-        return;
-      }
-      if (password !== confirmPassword) {
-        setErrorMsg('Mật khẩu nhập lại không khớp. Vui lòng kiểm tra lại.');
-        return;
-      }
+    const pwdValidation = validatePasswordStrength(password);
+    if (!pwdValidation.valid) {
+      setErrorMsg(pwdValidation.error || 'Mật khẩu không hợp lệ.');
+      return;
+    }
 
-      // Check if user already exists
-      const storedAccounts = getStoredAccounts();
-      const userEmailOrPhone = loginMethod === 'phone' 
-        ? `${trimmedId.replace(/\s+/g, '')}@phone.edu.vn` 
-        : trimmedId.toLowerCase();
+    if (password !== confirmPassword) {
+      setErrorMsg('Mật khẩu xác nhận không khớp. Vui lòng kiểm tra lại.');
+      return;
+    }
 
-      const existsInStored = storedAccounts.some(
-        acc => acc.user.email.toLowerCase() === userEmailOrPhone || acc.user.email.toLowerCase() === trimmedId.toLowerCase()
-      );
-      const existsInInitial = INITIAL_USERS.some(
-        u => u.email.toLowerCase() === trimmedId.toLowerCase()
-      );
+    setIsSubmitting(true);
+    try {
+      const endpoint =
+        mode === 'bootstrap_admin' ? '/api/auth/bootstrap-admin' : '/api/auth/register';
+      const payload =
+        mode === 'bootstrap_admin'
+          ? {
+              username: nameValidation.cleaned,
+              password,
+              department: selectedFaculty
+            }
+          : {
+              username: nameValidation.cleaned,
+              password,
+              role: selectedRole,
+              department: selectedFaculty
+            };
 
-      if (existsInStored || existsInInitial) {
-        setErrorMsg(`Tài khoản (${trimmedId}) đã tồn tại trong hệ thống. Vui lòng chọn Đăng nhập.`);
-        return;
-      }
-
-      // Create new registered user profile
-      const assignedRole = selectedRole;
-      const newUser: User = {
-        id: 'usr-' + Date.now(),
-        name: fullName.trim(),
-        email: userEmailOrPhone,
-        role: assignedRole,
-        department: selectedFaculty,
-        avatar: getAvatarUrl(fullName.trim())
-      };
-
-      // Save to localStorage
-      saveStoredAccount({
-        user: newUser,
-        passwordHash: password
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
       });
+      const data = await res.json().catch(() => ({}));
 
-      setSuccessMsg(`Đăng ký thành công tài khoản [${newUser.name}]! Đang tự động đăng nhập...`);
-      setTimeout(() => {
-        onLoginSuccess(newUser);
-      }, 800);
-      return;
-    }
-
-    // LOGIN WORKFLOW
-    const storedAccounts = getStoredAccounts();
-    const userEmailOrPhone = loginMethod === 'phone' 
-      ? `${trimmedId.replace(/\s+/g, '')}@phone.edu.vn` 
-      : trimmedId.toLowerCase();
-
-    // 1. Check in custom registered users first (strictly prioritized)
-    const matchStoredIndex = storedAccounts.findIndex(
-      acc => acc.user.email.toLowerCase() === userEmailOrPhone || acc.user.email.toLowerCase() === trimmedId.toLowerCase()
-    );
-
-    if (matchStoredIndex !== -1) {
-      const matchStored = storedAccounts[matchStoredIndex];
-      // Check if it's an initial email or admin in stored accounts
-      const isInitialEmail = INITIAL_USERS.some(u => u.email.toLowerCase() === matchStored.user.email.toLowerCase()) || matchStored.user.role === 'admin';
-      if (!isInitialEmail && password && matchStored.passwordHash && matchStored.passwordHash !== password) {
-        // Update password hash automatically for smooth UX if user meant to log in or reset
-        storedAccounts[matchStoredIndex].passwordHash = password;
-        localStorage.setItem('DUE_REGISTERED_USERS_V1', JSON.stringify(storedAccounts));
+      if (!res.ok) {
+        setErrorMsg(data.error || 'Không thể hoàn tất đăng ký tài khoản.');
+        if (mode === 'bootstrap_admin' && res.status === 409) {
+          setAdminConfigured(true);
+        }
+        return;
       }
-      onLoginSuccess(matchStored.user);
-      return;
+
+      if (mode === 'bootstrap_admin') {
+        setAdminConfigured(true);
+      }
+
+      setSuccessMsg(
+        `Đăng ký thành công tài khoản "${data.user?.username || nameValidation.cleaned}"! Đang tự động đăng nhập...`
+      );
+      setTimeout(() => {
+        onLoginSuccess(data.user, data.token);
+      }, 600);
+    } catch {
+      setErrorMsg('Không thể kết nối tới máy chủ. Vui lòng thử lại.');
+    } finally {
+      setIsSubmitting(false);
     }
-
-    // 2. Check if the email belongs to an initial user by exact email match
-    const foundInitialByEmail = INITIAL_USERS.find(
-      u => u.email.toLowerCase() === trimmedId.toLowerCase()
-    );
-
-    if (foundInitialByEmail) {
-      onLoginSuccess(foundInitialByEmail);
-      return;
-    }
-
-    // 3. Fallback: if they entered a general keyword/role or we want to match by demo role
-    const lowerId = trimmedId.toLowerCase();
-    let foundInitialByRole: User | undefined;
-
-    if (lowerId === 'admin' || lowerId === 'admin@edu.vn' || (selectedRole === 'admin' && (lowerId === '' || lowerId === 'admin' || lowerId.includes('admin')))) {
-      foundInitialByRole = INITIAL_USERS.find(u => u.role === 'admin');
-    } else if (lowerId === 'tech' || lowerId === 'tech@edu.vn' || (selectedRole === 'technician' && (lowerId === '' || lowerId === 'tech' || lowerId.includes('tech') || lowerId.includes('kythuat')))) {
-      foundInitialByRole = INITIAL_USERS.find(u => u.role === 'technician');
-    } else if (lowerId === 'canbo' || lowerId === 'canbo@due.edu.vn' || (selectedRole === 'staff' && (lowerId === '' || lowerId === 'canbo' || lowerId.includes('canbo')))) {
-      foundInitialByRole = INITIAL_USERS.find(u => u.role === 'staff');
-    }
-
-    if (foundInitialByRole) {
-      onLoginSuccess(foundInitialByRole);
-      return;
-    }
-
-    // 4. Fallback quick create user for other unlisted custom logins
-    const autoUser: User = {
-      id: 'user-' + Date.now(),
-      name: trimmedId.includes('@') ? trimmedId.split('@')[0] : 'Cán Bộ ' + trimmedId,
-      email: userEmailOrPhone,
-      role: selectedRole,
-      department: selectedFaculty,
-      avatar: getAvatarUrl(trimmedId.includes('@') ? trimmedId.split('@')[0] : 'Cán Bộ ' + trimmedId)
-    };
-    onLoginSuccess(autoUser);
   };
 
-  const handleForgotSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setForgotErrorMsg('');
-    setForgotSuccessMsg('');
-
-    const trimmed = forgotIdentifier.trim();
-    if (!trimmed) {
-      setForgotErrorMsg('Vui lòng nhập Email hoặc Số điện thoại đăng ký.');
-      return;
-    }
-    if (!forgotNewPassword || forgotNewPassword.length < 4) {
-      setForgotErrorMsg('Mật khẩu mới phải có ít nhất 4 ký tự.');
-      return;
-    }
-    if (forgotNewPassword !== forgotConfirmPassword) {
-      setForgotErrorMsg('Mật khẩu xác nhận không khớp.');
-      return;
-    }
-
-    // Check stored accounts
-    const storedAccounts = getStoredAccounts();
-    const index = storedAccounts.findIndex(
-      acc => acc.user.email.toLowerCase() === trimmed.toLowerCase() || acc.user.email.toLowerCase() === `${trimmed.toLowerCase()}@phone.edu.vn`
-    );
-
-    if (index !== -1) {
-      storedAccounts[index].passwordHash = forgotNewPassword;
-      localStorage.setItem(LOCAL_STORAGE_USERS_KEY, JSON.stringify(storedAccounts));
-      setForgotSuccessMsg('Đặt lại mật khẩu thành công! Đang chuyển về trang đăng nhập...');
-      setTimeout(() => {
-        setIsForgotPassword(false);
-        setIdentifier(trimmed);
-        setPassword(forgotNewPassword);
-        setForgotSuccessMsg('');
-      }, 1500);
-    } else {
-      // Allow demo user password update simulation
-      setForgotSuccessMsg('Đã gửi mã xác thực & cập nhật mật khẩu thành công!');
-      setTimeout(() => {
-        setIsForgotPassword(false);
-        setIdentifier(trimmed);
-        setPassword(forgotNewPassword);
-        setForgotSuccessMsg('');
-      }, 1500);
-    }
-  };
+  const titleText =
+    mode === 'register'
+      ? 'Đăng Ký Tài Khoản'
+      : mode === 'bootstrap_admin'
+      ? 'Khởi Tạo Quản Trị Viên'
+      : mode === 'forgot'
+      ? 'Hỗ Trợ Cấp Lại Mật Khẩu'
+      : 'Quản trị thiết bị';
 
   return (
     <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center bg-slate-50 p-3 sm:p-6 py-8">
       <div className="w-full max-w-md rounded-2xl bg-white p-6 sm:p-8 shadow-xl border border-slate-100 space-y-5">
-        
         {/* Brand Header with DUE Shield Logo */}
         <div className="text-center space-y-3">
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-white shadow-md border border-slate-200 p-2">
@@ -315,19 +210,47 @@ export const LoginForm: React.FC<LoginFormProps> = ({
           </div>
           <div>
             <h2 className="text-xl font-bold tracking-tight text-slate-900 text-center">
-              {isRegistering ? 'Đăng Ký Tài Khoản' : 'Quản trị thiết bị'}
+              {titleText}
             </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              Đăng nhập bằng chính tên đã đăng ký — không cần dùng địa chỉ email
+            </p>
           </div>
         </div>
 
+        {/* One-time First-Run Admin Setup Prompt (shown only before an admin exists) */}
+        {statusLoaded && !adminConfigured && mode !== 'bootstrap_admin' && mode !== 'forgot' && (
+          <div className="rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-xs text-amber-900 space-y-2">
+            <div className="flex items-start gap-2">
+              <ShieldCheck className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-bold text-amber-950">
+                  Hệ thống chưa có tài khoản Quản trị viên
+                </p>
+                <p className="text-[11px] leading-relaxed text-amber-800">
+                  Nếu bạn là cán bộ quản trị Phòng Cơ sở vật chất, hãy khởi tạo tài khoản Quản trị viên lần đầu để quản lý thiết bị và phân quyền người dùng.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => switchMode('bootstrap_admin')}
+              className="w-full rounded-lg bg-amber-600 hover:bg-amber-700 text-white py-2 text-xs font-bold transition flex items-center justify-center gap-1.5"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Khởi tạo tài khoản Quản trị viên lần đầu
+            </button>
+          </div>
+        )}
+
         {/* Tab Switcher: Login vs Register */}
-        {!isForgotPassword && (
+        {mode !== 'forgot' && mode !== 'bootstrap_admin' && (
           <div className="flex rounded-xl bg-slate-100 p-1 border border-slate-200">
             <button
               type="button"
-              onClick={() => handleSwitchTab(false)}
+              onClick={() => switchMode('login')}
               className={`flex-1 flex items-center justify-center gap-2 py-2 text-xs font-bold rounded-lg transition ${
-                !isRegistering
+                mode === 'login'
                   ? 'bg-white text-blue-700 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
@@ -337,9 +260,9 @@ export const LoginForm: React.FC<LoginFormProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => handleSwitchTab(true)}
+              onClick={() => switchMode('register')}
               className={`flex-1 flex items-center justify-center gap-2 py-2 text-xs font-bold rounded-lg transition ${
-                isRegistering
+                mode === 'register'
                   ? 'bg-white text-blue-700 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
@@ -351,317 +274,232 @@ export const LoginForm: React.FC<LoginFormProps> = ({
         )}
 
         {/* Feedback messages */}
-        {errorMsg && !isForgotPassword && (
+        {errorMsg && mode !== 'forgot' && (
           <div className="rounded-lg bg-rose-50 border border-rose-200 p-3 text-xs text-rose-700 font-medium">
-            ⚠️ {errorMsg}
+            {errorMsg}
           </div>
         )}
-        {successMsg && !isForgotPassword && (
+        {successMsg && mode !== 'forgot' && (
           <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-800 font-medium flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
             <span>{successMsg}</span>
           </div>
         )}
 
-        {/* Main Form */}
-        {!isForgotPassword && (
+        {/* Main Auth Form: Login / Register / First-Run Admin Bootstrap */}
+        {mode !== 'forgot' && (
           <form onSubmit={handleSubmit} className="space-y-3.5">
-          
-          {/* Method Selector: Email or Phone */}
-          <div className="flex items-center gap-4 text-xs font-semibold text-slate-700">
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="radio"
-                name="method"
-                checked={loginMethod === 'email'}
-                onChange={() => {
-                  setLoginMethod('email');
-                  if (identifier.includes('@phone.edu.vn') || /^[0-9]+$/.test(identifier)) {
-                    setIdentifier(isRegistering ? '' : 'cambo@due.edu.vn');
-                  }
-                }}
-                className="text-blue-600 focus:ring-blue-500"
-              />
-              <span>Email Google / Trường</span>
-            </label>
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="radio"
-                name="method"
-                checked={loginMethod === 'phone'}
-                onChange={() => {
-                  setLoginMethod('phone');
-                  if (identifier.includes('@')) {
-                    setIdentifier(isRegistering ? '' : '0905123456');
-                  }
-                }}
-                className="text-blue-600 focus:ring-blue-500"
-              />
-              <span>Số Điện Thoại</span>
-            </label>
-          </div>
+            {mode === 'bootstrap_admin' && (
+              <div className="rounded-xl bg-blue-50 border border-blue-200 p-3 text-xs text-blue-900 leading-relaxed">
+                Thiết lập duy nhất 1 lần tên đăng nhập và mật khẩu cho tài khoản <strong>Quản trị viên</strong>. Sau khi tạo, biểu mẫu này sẽ tự động khóa.
+              </div>
+            )}
 
-          {/* Full Name field (Only in Registration) */}
-          {isRegistering && (
+            {/* Registered Name / Username Input (NO Email) */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Họ và Tên cán bộ / Kỹ thuật viên <span className="text-rose-500">*</span>
+                {mode === 'login'
+                  ? 'Tên đăng nhập (Tên đã đăng ký)'
+                  : mode === 'bootstrap_admin'
+                  ? 'Tên đăng nhập Quản trị viên'
+                  : 'Tên đăng ký (Dùng để đăng nhập)'}{' '}
+                <span className="text-rose-500">*</span>
               </label>
               <div className="relative">
                 <UserIcon className="absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
                 <input
                   type="text"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  required={isRegistering}
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  required
+                  autoComplete="username"
+                  maxLength={80}
                   className="w-full rounded-lg border border-slate-300 pl-10 pr-4 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  placeholder="Ví dụ: Nguyễn Văn An"
+                  placeholder={
+                    mode === 'login'
+                      ? 'Nhập tên đã đăng ký (VD: Nguyễn Văn An)'
+                      : mode === 'bootstrap_admin'
+                      ? 'VD: Nguyễn Văn Quản Trị hoặc admin'
+                      : 'VD: Nguyễn Văn An hoặc nguyenvanan'
+                  }
                 />
               </div>
-            </div>
-          )}
-
-          {/* Email or Phone Input */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              {loginMethod === 'phone' ? 'Số điện thoại di động' : 'Địa chỉ Email Google'} <span className="text-rose-500">*</span>
-            </label>
-            <div className="relative">
-              {loginMethod === 'phone' ? (
-                <Phone className="absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
-              ) : (
-                <Mail className="absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
+              {mode === 'register' && (
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Hệ thống dùng chính tên này để đăng nhập và hiển thị tài khoản (không dùng email).
+                </p>
               )}
-              <input
-                type={loginMethod === 'phone' ? 'tel' : 'email'}
-                value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
-                required
-                className="w-full rounded-lg border border-slate-300 pl-10 pr-4 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                placeholder={loginMethod === 'phone' ? '0905 123 456' : 'email@due.edu.vn'}
-              />
             </div>
-          </div>
 
-          {/* Department Selection (In Registration) */}
-          {isRegistering && (
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Khoa / Đơn vị công tác <span className="text-rose-500">*</span>
-              </label>
-              <div className="relative">
-                <Building2 className="absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
+            {/* Department Selection (Register & Admin Setup) */}
+            {(mode === 'register' || mode === 'bootstrap_admin') && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Khoa / Đơn vị công tác <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative">
+                  <Building2 className="absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
+                  <select
+                    value={selectedFaculty}
+                    onChange={(e) => setSelectedFaculty(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 pl-10 pr-4 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 bg-white"
+                  >
+                    {facultyList.map((f) => (
+                      <option key={f} value={f}>
+                        {f}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
+            {/* Role Selection (Only during Registration — Login uses role saved on server) */}
+            {mode === 'register' && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Vai trò đăng ký <span className="text-rose-500">*</span>
+                </label>
                 <select
-                  value={selectedFaculty}
-                  onChange={(e) => setSelectedFaculty(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 pl-10 pr-4 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 bg-white"
+                  value={selectedRole}
+                  onChange={(e) =>
+                    setSelectedRole(e.target.value as Exclude<UserRole, 'admin'>)
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 bg-white"
                 >
-                  {facultyList.map(f => (
-                    <option key={f} value={f}>{f}</option>
-                  ))}
-                  {!facultyList.includes('Phòng Quản trị cơ sở vật chất') && (
-                    <option value="Phòng Quản trị cơ sở vật chất">Phòng Quản trị cơ sở vật chất</option>
-                  )}
-                  {!facultyList.includes('Bộ phận quản trị') && (
-                    <option value="Bộ phận quản trị">Bộ phận quản trị</option>
-                  )}
+                  <option value="staff">Cán bộ Khoa / Giảng đường</option>
+                  <option value="technician">Kỹ thuật viên (Bộ phận quản trị)</option>
                 </select>
               </div>
-            </div>
-          )}
+            )}
 
-          {/* Role selection */}
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="block text-xs font-semibold text-slate-700">
-                {isRegistering ? 'Đăng ký vai trò' : 'Vai trò làm việc (Role)'}
-              </label>
-              {!isRegistering && loginMethod === 'email' && identifier.trim() && (
-                <span className="text-[11px] text-blue-600 font-medium italic">
-                  ✨ Tự động nhận diện từ Email
-                </span>
-              )}
-            </div>
-            <select
-              value={selectedRole}
-              onChange={(e) => setSelectedRole(e.target.value as UserRole)}
-              disabled={!isRegistering && loginMethod === 'email' && identifier.trim().length > 0}
-              className={`w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 ${
-                !isRegistering && loginMethod === 'email' && identifier.trim().length > 0
-                  ? 'bg-slate-100 text-slate-500 opacity-75 cursor-not-allowed select-none shadow-inner'
-                  : 'bg-white'
-              }`}
-            >
-              <option value="admin">🔑 Quản trị viên (Phòng Cơ Sở Vật Chất)</option>
-              <option value="technician">🛠️ Kỹ thuật viên (Bộ phận quản trị)</option>
-              <option value="staff">🏫 Cán bộ Khoa / Giảng đường</option>
-            </select>
-          </div>
-
-          {/* Password */}
-          <div>
-            {!isRegistering ? (
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-xs font-semibold text-slate-700">
+            {/* Password */}
+            <div>
+              {mode === 'login' ? (
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Mật khẩu <span className="text-rose-500">*</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => switchMode('forgot')}
+                    className="text-xs font-semibold text-blue-600 hover:text-blue-800 transition"
+                  >
+                    Quên mật khẩu?
+                  </button>
+                </div>
+              ) : (
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Mật khẩu <span className="text-rose-500">*</span>
                 </label>
+              )}
+              <div className="relative">
+                <Lock className="absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                  className="w-full rounded-lg border border-slate-300 pl-10 pr-10 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  placeholder={mode === 'login' ? 'Nhập mật khẩu' : 'Ít nhất 6 ký tự'}
+                />
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsForgotPassword(true);
-                    setErrorMsg('');
-                    setSuccessMsg('');
-                  }}
-                  className="text-xs font-semibold text-blue-600 hover:text-blue-800 transition"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600"
+                  aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
                 >
-                  Quên mật khẩu?
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
-            ) : (
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Mật khẩu <span className="text-rose-500">*</span>
-              </label>
+            </div>
+
+            {/* Confirm Password (Register & Admin Setup) */}
+            {(mode === 'register' || mode === 'bootstrap_admin') && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Xác nhận lại mật khẩu <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative">
+                  <Lock className="absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    required
+                    autoComplete="new-password"
+                    className="w-full rounded-lg border border-slate-300 pl-10 pr-4 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    placeholder="Nhập lại mật khẩu"
+                  />
+                </div>
+              </div>
             )}
-            <div className="relative">
-              <Lock className="absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                className="w-full rounded-lg border border-slate-300 pl-10 pr-4 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                placeholder="••••••••"
-              />
-            </div>
-          </div>
-
-          {/* Confirm Password (In Registration) */}
-          {isRegistering && (
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Xác nhận lại mật khẩu <span className="text-rose-500">*</span>
-              </label>
-              <div className="relative">
-                <Lock className="absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
-                <input
-                  type="password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  required={isRegistering}
-                  className="w-full rounded-lg border border-slate-300 pl-10 pr-4 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  placeholder="••••••••"
-                />
-              </div>
-            </div>
-          )}
-
-          <button
-            type="submit"
-            className="w-full flex items-center justify-center gap-2 rounded-xl bg-blue-600 py-2.5 text-sm font-bold text-white hover:bg-blue-700 transition shadow-sm active:scale-95 mt-2"
-          >
-            <span>{isRegistering ? 'Xác Nhận Đăng Ký Tài Khoản' : 'Đăng Nhập'}</span>
-            <ArrowRight className="h-4 w-4 text-white" />
-          </button>
-        </form>
-      )}
-
-      {/* FORGOT PASSWORD VIEW */}
-      {isForgotPassword && (
-        <div className="space-y-4">
-          <div className="rounded-xl bg-blue-50 border border-blue-200 p-3 text-xs text-blue-900 leading-relaxed">
-            💡 Vui lòng nhập địa chỉ Email Google hoặc SĐT đã đăng ký. Hệ thống sẽ cấp quyền đặt lại mật khẩu mới cho tài khoản quản trị thiết bị của bạn.
-          </div>
-
-          {forgotErrorMsg && (
-            <div className="rounded-lg bg-rose-50 border border-rose-200 p-3 text-xs text-rose-700 font-medium">
-              ⚠️ {forgotErrorMsg}
-            </div>
-          )}
-          {forgotSuccessMsg && (
-            <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-800 font-medium flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-              <span>{forgotSuccessMsg}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleForgotSubmit} className="space-y-3.5">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Email hoặc Số điện thoại đã đăng ký <span className="text-rose-500">*</span>
-              </label>
-              <div className="relative">
-                <Mail className="absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
-                <input
-                  type="text"
-                  value={forgotIdentifier}
-                  onChange={(e) => setForgotIdentifier(e.target.value)}
-                  required
-                  className="w-full rounded-lg border border-slate-300 pl-10 pr-4 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  placeholder="email@due.edu.vn hoặc SĐT"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Mật khẩu mới <span className="text-rose-500">*</span>
-              </label>
-              <div className="relative">
-                <Lock className="absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
-                <input
-                  type="password"
-                  value={forgotNewPassword}
-                  onChange={(e) => setForgotNewPassword(e.target.value)}
-                  required
-                  className="w-full rounded-lg border border-slate-300 pl-10 pr-4 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  placeholder="Ít nhất 4 ký tự"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Xác nhận mật khẩu mới <span className="text-rose-500">*</span>
-              </label>
-              <div className="relative">
-                <Lock className="absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
-                <input
-                  type="password"
-                  value={forgotConfirmPassword}
-                  onChange={(e) => setForgotConfirmPassword(e.target.value)}
-                  required
-                  className="w-full rounded-lg border border-slate-300 pl-10 pr-4 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  placeholder="Nhập lại mật khẩu mới"
-                />
-              </div>
-            </div>
 
             <button
               type="submit"
-              className="w-full flex items-center justify-center gap-2 rounded-xl bg-blue-600 py-2.5 text-sm font-bold text-white hover:bg-blue-700 transition shadow-sm active:scale-95 mt-3"
+              disabled={isSubmitting}
+              className="w-full flex items-center justify-center gap-2 rounded-xl bg-blue-600 py-2.5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-60 transition shadow-sm active:scale-95 mt-2"
             >
-              <span>Cập Nhật Mật Khẩu Mới</span>
-              <ArrowRight className="h-4 w-4 text-white" />
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin text-white" />
+                  <span>Đang xử lý...</span>
+                </>
+              ) : (
+                <>
+                  <span>
+                    {mode === 'register'
+                      ? 'Xác Nhận Đăng Ký Tài Khoản'
+                      : mode === 'bootstrap_admin'
+                      ? 'Tạo Tài Khoản Quản Trị Viên'
+                      : 'Đăng Nhập'}
+                  </span>
+                  <ArrowRight className="h-4 w-4 text-white" />
+                </>
+              )}
             </button>
+
+            {mode === 'bootstrap_admin' && (
+              <button
+                type="button"
+                onClick={() => switchMode('login')}
+                className="w-full text-center text-xs font-semibold text-slate-600 hover:text-slate-900 py-1.5 transition"
+              >
+                ← Quay lại đăng nhập / đăng ký thường
+              </button>
+            )}
+          </form>
+        )}
+
+        {/* FORGOT PASSWORD GUIDANCE VIEW (Prevents unauthenticated password resets) */}
+        {mode === 'forgot' && (
+          <div className="space-y-4">
+            <div className="rounded-xl bg-blue-50 border border-blue-200 p-4 text-xs text-blue-900 leading-relaxed space-y-2">
+              <div className="flex items-start gap-2">
+                <Info className="h-4 w-4 text-blue-600 shrink-0 mt-0.5" />
+                <div className="space-y-1.5">
+                  <p className="font-bold text-blue-950">
+                    Yêu cầu cấp lại mật khẩu an toàn
+                  </p>
+                  <p>
+                    Vì tài khoản đăng nhập trực tiếp bằng <strong>Tên đăng ký</strong> (không gắn email xác thực), để bảo vệ an toàn dữ liệu thiết bị, vui lòng liên hệ <strong>Quản trị viên Phòng Cơ sở vật chất</strong> để được đặt lại mật khẩu trong mục <em>Quản lý Tài khoản</em>.
+                  </p>
+                </div>
+              </div>
+            </div>
 
             <button
               type="button"
-              onClick={() => {
-                setIsForgotPassword(false);
-                setForgotErrorMsg('');
-                setForgotSuccessMsg('');
-              }}
-              className="w-full text-center text-xs font-semibold text-slate-600 hover:text-slate-900 py-1.5 transition"
+              onClick={() => switchMode('login')}
+              className="w-full rounded-xl bg-slate-900 hover:bg-slate-800 text-white py-2.5 text-xs font-bold transition"
             >
               ← Quay lại đăng nhập
             </button>
-          </form>
-        </div>
-      )}
+          </div>
+        )}
 
-
-
-        {onOpenQuickReport && !isForgotPassword && (
+        {onOpenQuickReport && mode !== 'forgot' && (
           <div className="pt-4 border-t border-slate-200 space-y-2">
             <button
               type="button"
@@ -676,10 +514,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
             </p>
           </div>
         )}
-
       </div>
     </div>
   );
 };
-
-

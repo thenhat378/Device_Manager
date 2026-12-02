@@ -1,189 +1,230 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { User, UserRole, ToastType } from '../types';
-import { INITIAL_USERS, FACULTIES } from '../data/mockData';
-import { Users, UserPlus, Edit2, Trash2, Shield, Wrench, GraduationCap, Key, Search, Check, X, Building2, User as UserIcon } from 'lucide-react';
+import { FACULTIES } from '../data/mockData';
+import {
+  Users,
+  UserPlus,
+  Edit2,
+  Trash2,
+  Shield,
+  Wrench,
+  GraduationCap,
+  Lock,
+  Search,
+  X,
+  Building2,
+  User as UserIcon,
+  Loader2,
+  Check
+} from 'lucide-react';
 import { getAvatarUrl } from '../utils';
+import {
+  getUserLoginHandle,
+  validateRegistrationName,
+  validatePasswordStrength
+} from '../utils/authUtils';
 
 interface UserManagementProps {
   currentUser: User;
+  authToken: string | null;
   onAddToast: (title: string, message: string, type: ToastType) => void;
   faculties?: string[];
 }
 
-interface StoredAccount {
+interface ManagedAccountRow {
   user: User;
-  passwordHash: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
-const LOCAL_STORAGE_USERS_KEY = 'DUE_REGISTERED_USERS_V1';
-
-export const UserManagement: React.FC<UserManagementProps> = ({ currentUser, onAddToast, faculties }) => {
+export const UserManagement: React.FC<UserManagementProps> = ({
+  currentUser,
+  authToken,
+  onAddToast,
+  faculties
+}) => {
   const facultyList = faculties && faculties.length > 0 ? faculties : FACULTIES;
-  const [usersList, setUsersList] = useState<Array<{ user: User; password: string }>>([]);
+  const [usersList, setUsersList] = useState<ManagedAccountRow[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterRole, setFilterRole] = useState<string>('all');
 
   // Modal states
   const [isAddEditModalOpen, setIsAddEditModalOpen] = useState(false);
-  const [editingUser, setEditingUser] = useState<{ user: User; password: string } | null>(null);
+  const [editingUser, setEditingUser] = useState<User | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
-  // Form fields
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  // Inline delete confirmation state (avoids window.confirm)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  // Form fields (Username-based — NO email)
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<UserRole>('staff');
   const [department, setDepartment] = useState(facultyList[0] || 'Phòng Cơ sở vật chất');
   const [errorMsg, setErrorMsg] = useState('');
 
+  const loadAllUsers = useCallback(async () => {
+    if (!authToken) {
+      setIsLoading(false);
+      return;
+    }
+    setIsLoading(true);
+    try {
+      const res = await fetch('/api/auth/users', {
+        headers: { Authorization: `Bearer ${authToken}` }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onAddToast(
+          'Không thể tải danh sách tài khoản',
+          data.error || 'Vui lòng thử lại.',
+          'error'
+        );
+        return;
+      }
+      setUsersList(Array.isArray(data.users) ? data.users : []);
+    } catch {
+      onAddToast('Lỗi kết nối', 'Không thể tải danh sách tài khoản từ máy chủ.', 'error');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [authToken, onAddToast]);
+
   useEffect(() => {
     loadAllUsers();
-  }, []);
-
-  const loadAllUsers = () => {
-    // Collect initial users with default password '123456'
-    let accountsMap = new Map<string, { user: User; password: string }>();
-
-    INITIAL_USERS.forEach(u => {
-      accountsMap.set(u.email.toLowerCase(), {
-        user: u,
-        password: '123456' // Default password for initial users
-      });
-    });
-
-    // Load registered accounts from localStorage
-    try {
-      const stored = localStorage.getItem(LOCAL_STORAGE_USERS_KEY);
-      if (stored) {
-        const parsed: StoredAccount[] = JSON.parse(stored);
-        parsed.forEach(acc => {
-          accountsMap.set(acc.user.email.toLowerCase(), {
-            user: acc.user,
-            password: acc.passwordHash || '123456'
-          });
-        });
-      }
-    } catch (e) {
-      console.error('Error loading stored accounts:', e);
-    }
-
-    setUsersList(Array.from(accountsMap.values()));
-  };
-
-  const persistToLocalStorage = (newList: Array<{ user: User; password: string }>) => {
-    try {
-      const storedAccounts: StoredAccount[] = newList.map(item => ({
-        user: item.user,
-        passwordHash: item.password
-      }));
-      localStorage.setItem(LOCAL_STORAGE_USERS_KEY, JSON.stringify(storedAccounts));
-    } catch (e) {
-      console.error('Error persisting users:', e);
-    }
-  };
+  }, [loadAllUsers]);
 
   const handleOpenAddModal = () => {
     setEditingUser(null);
-    setName('');
-    setEmail('');
-    setPassword('123456');
+    setUsername('');
+    setPassword('');
     setRole('staff');
     setDepartment(facultyList[0] || 'Phòng Cơ sở vật chất');
     setErrorMsg('');
     setIsAddEditModalOpen(true);
   };
 
-  const handleOpenEditModal = (item: { user: User; password: string }) => {
-    setEditingUser(item);
-    setName(item.user.name);
-    setEmail(item.user.email);
-    setPassword(item.password);
-    setRole(item.user.role);
-    setDepartment(item.user.department);
+  const handleOpenEditModal = (user: User) => {
+    setEditingUser(user);
+    setUsername(getUserLoginHandle(user));
+    setPassword(''); // Blank means keep existing password
+    setRole(user.role);
+    setDepartment(user.department || facultyList[0] || 'Phòng Cơ sở vật chất');
     setErrorMsg('');
     setIsAddEditModalOpen(true);
   };
 
-  const handleSaveUser = (e: React.FormEvent) => {
+  const handleSaveUser = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     setErrorMsg('');
 
-    if (!name.trim() || !email.trim()) {
-      setErrorMsg('Vui lòng nhập đầy đủ Tên và Email / Tên đăng nhập.');
+    const nameCheck = validateRegistrationName(username);
+    if (!nameCheck.valid) {
+      setErrorMsg(nameCheck.error || 'Tên đăng ký không hợp lệ.');
       return;
     }
 
-    if (!password || password.length < 4) {
-      setErrorMsg('Mật khẩu phải có ít nhất 4 ký tự.');
+    if (!editingUser || password.trim().length > 0) {
+      const pwdCheck = validatePasswordStrength(password);
+      if (!pwdCheck.valid) {
+        setErrorMsg(pwdCheck.error || 'Mật khẩu không hợp lệ.');
+        return;
+      }
+    }
+
+    if (!authToken) {
+      setErrorMsg('Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.');
       return;
     }
 
-    const trimmedEmail = email.trim().toLowerCase();
-
-    // Check email uniqueness if adding or changing email
-    if (!editingUser && usersList.some(u => u.user.email.toLowerCase() === trimmedEmail)) {
-      setErrorMsg('Email hoặc tên đăng nhập này đã tồn tại trong hệ thống.');
-      return;
-    }
-
-    let updatedList = [...usersList];
-
-    if (editingUser) {
-      updatedList = updatedList.map(item => {
-        if (item.user.email.toLowerCase() === editingUser.user.email.toLowerCase()) {
-          return {
-            user: {
-              ...item.user,
-              name: name.trim(),
-              email: trimmedEmail,
-              role: role,
-              department: department.trim()
-            },
-            password: password
-          };
-        }
-        return item;
-      });
-      onAddToast('Cập Nhật Tài Khoản Thành Công', `Đã cập nhật thông tin cho ${name.trim()}`, 'success');
-    } else {
-      const newUser: User = {
-        id: 'usr-' + Date.now(),
-        name: name.trim(),
-        email: trimmedEmail,
-        role: role,
-        department: department.trim(),
-        avatar: getAvatarUrl(name.trim())
+    setIsSaving(true);
+    try {
+      const url = editingUser ? `/api/auth/users/${editingUser.id}` : '/api/auth/users';
+      const method = editingUser ? 'PUT' : 'POST';
+      const payload: Record<string, string> = {
+        username: nameCheck.cleaned,
+        role,
+        department: department.trim()
       };
-      updatedList.push({ user: newUser, password });
-      onAddToast('Thêm Tài Khoản Thành Công', `Đã tạo tài khoản mới cho ${name.trim()}`, 'success');
-    }
+      if (password.trim()) {
+        payload.password = password;
+      }
 
-    setUsersList(updatedList);
-    persistToLocalStorage(updatedList);
-    setIsAddEditModalOpen(false);
+      const res = await fetch(url, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`
+        },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(data.error || 'Không thể lưu thông tin tài khoản.');
+        return;
+      }
+
+      onAddToast(
+        editingUser ? 'Cập Nhật Tài Khoản Thành Công' : 'Thêm Tài Khoản Thành Công',
+        editingUser
+          ? `Đã cập nhật tài khoản "${nameCheck.cleaned}".`
+          : `Đã tạo tài khoản mới "${nameCheck.cleaned}".`,
+        'success'
+      );
+      setIsAddEditModalOpen(false);
+      await loadAllUsers();
+    } catch {
+      setErrorMsg('Lỗi kết nối tới máy chủ. Vui lòng thử lại.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const handleDeleteUser = (emailToDelete: string, userName: string) => {
-    if (emailToDelete === currentUser.email) {
-      onAddToast('Không Thể Xóa', 'Bạn không thể xóa tài khoản quản trị viên đang đăng nhập.', 'warning');
+  const handleDeleteUser = async (userToDelete: User) => {
+    if (userToDelete.id === currentUser.id) {
+      onAddToast(
+        'Không Thể Xóa',
+        'Bạn không thể xóa tài khoản quản trị viên đang đăng nhập.',
+        'warning'
+      );
       return;
     }
+    if (!authToken) return;
 
-    if (window.confirm(`Bạn có chắc chắn muốn xóa tài khoản "${userName}" (${emailToDelete})?`)) {
-      const updatedList = usersList.filter(item => item.user.email.toLowerCase() !== emailToDelete.toLowerCase());
-      setUsersList(updatedList);
-      persistToLocalStorage(updatedList);
-      onAddToast('Đã Xóa Tài Khoản', `Tài khoản ${userName} đã bị xóa khỏi hệ thống.`, 'info');
+    try {
+      const res = await fetch(`/api/auth/users/${userToDelete.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${authToken}` }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onAddToast('Không Thể Xóa', data.error || 'Xóa tài khoản thất bại.', 'error');
+        return;
+      }
+      setConfirmDeleteId(null);
+      onAddToast(
+        'Đã Xóa Tài Khoản',
+        `Tài khoản "${getUserLoginHandle(userToDelete)}" đã bị xóa khỏi hệ thống.`,
+        'info'
+      );
+      await loadAllUsers();
+    } catch {
+      onAddToast('Lỗi kết nối', 'Không thể xóa tài khoản lúc này.', 'error');
     }
   };
 
-  const filteredUsers = usersList.filter(item => {
-    const matchesSearch = 
-      item.user.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      item.user.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      item.user.department.toLowerCase().includes(searchTerm.toLowerCase());
-    
-    const matchesRole = filterRole === 'all' || item.user.role === filterRole;
+  const filteredUsers = usersList.filter((item) => {
+    const handle = getUserLoginHandle(item.user).toLowerCase();
+    const q = searchTerm.toLowerCase().trim();
+    const matchesSearch =
+      !q ||
+      item.user.name.toLowerCase().includes(q) ||
+      handle.includes(q) ||
+      item.user.department.toLowerCase().includes(q);
 
+    const matchesRole = filterRole === 'all' || item.user.role === filterRole;
     return matchesSearch && matchesRole;
   });
 
@@ -213,7 +254,6 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser, onA
 
   return (
     <div className="space-y-6 pb-12 animate-in fade-in duration-300">
-      
       {/* Top Banner & Actions */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
         <div>
@@ -222,8 +262,12 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser, onA
               <Users className="h-6 w-6" />
             </div>
             <div>
-              <h1 className="text-xl font-extrabold text-slate-900 tracking-tight">Quản Lý Tài Khoản Hệ Thống</h1>
-              <p className="text-xs text-slate-500 font-medium">Xem danh sách, chỉnh sửa mật khẩu, thay đổi vai trò và phân quyền người dùng DUE</p>
+              <h1 className="text-xl font-extrabold text-slate-900 tracking-tight">
+                Quản Lý Tài Khoản Hệ Thống
+              </h1>
+              <p className="text-xs text-slate-500 font-medium">
+                Quản lý danh sách tài khoản đăng nhập bằng tên đăng ký, cấp lại mật khẩu và phân quyền người dùng
+              </p>
             </div>
           </div>
         </div>
@@ -244,8 +288,8 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser, onA
           <input
             type="text"
             value={searchTerm}
-            onChange={e => setSearchTerm(e.target.value)}
-            placeholder="Tìm kiếm theo tên, email, đơn vị..."
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Tìm kiếm theo tên đăng nhập, đơn vị..."
             className="w-full rounded-xl border border-slate-300 pl-10 pr-4 py-2 text-xs font-medium text-slate-900 focus:border-purple-600 focus:outline-hidden focus:ring-2 focus:ring-purple-600/20"
           />
         </div>
@@ -257,7 +301,7 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser, onA
             { id: 'admin', label: 'Quản trị' },
             { id: 'technician', label: 'Kỹ thuật' },
             { id: 'staff', label: 'Cán bộ Khoa' }
-          ].map(tab => (
+          ].map((tab) => (
             <button
               key={tab.id}
               onClick={() => setFilterRole(tab.id)}
@@ -279,77 +323,105 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser, onA
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-slate-50 text-[11px] font-extrabold uppercase tracking-wider text-slate-600 border-b border-slate-200">
-                <th className="py-3.5 px-4">Người Dùng / Họ Tên</th>
-                <th className="py-3.5 px-4">Tên Đăng Nhập (Email)</th>
-                <th className="py-3.5 px-4">Mật Khẩu (Password)</th>
-                <th className="py-3.5 px-4">Vai Trò (Role)</th>
+                <th className="py-3.5 px-4">Tên Đăng Ký / Đăng Nhập</th>
+                <th className="py-3.5 px-4">Bảo Mật Mật Khẩu</th>
+                <th className="py-3.5 px-4">Vai Trò</th>
                 <th className="py-3.5 px-4">Đơn Vị / Khoa</th>
                 <th className="py-3.5 px-4 text-right">Thao Tác</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs font-medium text-slate-700">
-              {filteredUsers.length === 0 ? (
+              {isLoading ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-slate-400 font-semibold">
+                  <td colSpan={5} className="py-12 text-center text-slate-400 font-semibold">
+                    <span className="inline-flex items-center gap-2">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Đang tải danh sách tài khoản...
+                    </span>
+                  </td>
+                </tr>
+              ) : filteredUsers.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-12 text-center text-slate-400 font-semibold">
                     Không tìm thấy tài khoản người dùng phù hợp.
                   </td>
                 </tr>
               ) : (
-                filteredUsers.map((item, idx) => (
-                  <tr key={item.user.email} className="hover:bg-slate-50/80 transition">
-                    <td className="py-3.5 px-4">
-                      <div className="flex items-center gap-3">
-                        <img
-                          src={getAvatarUrl(item.user.name)}
-                          alt={item.user.name}
-                          className="h-9 w-9 rounded-full object-cover border border-slate-200 shrink-0 shadow-xs"
-                        />
-                        <div>
-                          <p className="font-bold text-slate-900">{item.user.name}</p>
-                          <p className="text-[10px] text-slate-400 font-mono">ID: {item.user.id}</p>
+                filteredUsers.map((item) => {
+                  const loginHandle = getUserLoginHandle(item.user);
+                  const isEnvAdmin = item.user.id === 'usr-env-admin';
+                  return (
+                    <tr key={item.user.id} className="hover:bg-slate-50/80 transition">
+                      <td className="py-3.5 px-4">
+                        <div className="flex items-center gap-3">
+                          <img
+                            src={getAvatarUrl(loginHandle)}
+                            alt={loginHandle}
+                            className="h-9 w-9 rounded-full object-cover border border-slate-200 shrink-0 shadow-xs"
+                          />
+                          <div>
+                            <p className="font-bold text-slate-900">{loginHandle}</p>
+                            <p className="text-[10px] text-slate-400 font-mono">ID: {item.user.id}</p>
+                          </div>
                         </div>
-                      </div>
-                    </td>
-                    <td className="py-3.5 px-4 font-mono text-slate-800 font-semibold">
-                      {item.user.email}
-                    </td>
-                    <td className="py-3.5 px-4 font-mono text-slate-600">
-                      <span className="inline-flex items-center gap-1 bg-slate-100 px-2 py-0.5 rounded text-[11px] border border-slate-200">
-                        <Key className="h-3 w-3 text-slate-400" />
-                        {item.password}
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-4">
-                      {getRoleBadge(item.user.role)}
-                    </td>
-                    <td className="py-3.5 px-4 text-slate-600">
-                      <span className="flex items-center gap-1">
-                        <Building2 className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                        {item.user.department}
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-4 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          onClick={() => handleOpenEditModal(item)}
-                          className="p-1.5 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 transition"
-                          title="Chỉnh sửa / Đổi mật khẩu / Nâng cấp vai trò"
-                        >
-                          <Edit2 className="h-4 w-4" />
-                        </button>
-                        {item.user.email !== currentUser.email && (
-                          <button
-                            onClick={() => handleDeleteUser(item.user.email, item.user.name)}
-                            className="p-1.5 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 transition"
-                            title="Xóa tài khoản"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-600">
+                        <span className="inline-flex items-center gap-1.5 bg-emerald-50 text-emerald-700 px-2.5 py-0.5 rounded text-[11px] border border-emerald-200 font-semibold">
+                          <Lock className="h-3 w-3" />
+                          Đã mã hóa trên máy chủ
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4">{getRoleBadge(item.user.role)}</td>
+                      <td className="py-3.5 px-4 text-slate-600">
+                        <span className="flex items-center gap-1">
+                          <Building2 className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                          {item.user.department}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-right">
+                        {isEnvAdmin ? (
+                          <span className="text-[11px] text-slate-400 italic">Cấu hình hệ thống</span>
+                        ) : confirmDeleteId === item.user.id ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteUser(item.user)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold hover:bg-rose-700 transition"
+                            >
+                              <Check className="h-3 w-3" /> Xác nhận xóa
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-2 py-1 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-semibold hover:bg-slate-200 transition"
+                            >
+                              Hủy
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              onClick={() => handleOpenEditModal(item.user)}
+                              className="p-1.5 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 transition"
+                              title="Chỉnh sửa / Đặt lại mật khẩu / Đổi vai trò"
+                            >
+                              <Edit2 className="h-4 w-4" />
+                            </button>
+                            {item.user.id !== currentUser.id && (
+                              <button
+                                onClick={() => setConfirmDeleteId(item.user.id)}
+                                className="p-1.5 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 transition"
+                                title="Xóa tài khoản"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            )}
+                          </div>
                         )}
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -360,7 +432,6 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser, onA
       {isAddEditModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
           <div className="w-full max-w-lg rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in duration-200">
-            
             {/* Modal Header */}
             <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between border-b border-slate-800">
               <div className="flex items-center gap-2.5">
@@ -369,9 +440,11 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser, onA
                 </div>
                 <div>
                   <h3 className="text-base font-bold">
-                    {editingUser ? 'Chỉnh Sửa / Nâng Cấp Tài Khoản' : 'Thêm Tài Khoản Người Dùng Mới'}
+                    {editingUser ? 'Chỉnh Sửa / Cấp Lại Mật Khẩu' : 'Thêm Tài Khoản Người Dùng Mới'}
                   </h3>
-                  <p className="text-xs text-slate-300">Cấu hình tên, mật khẩu và vai trò làm việc</p>
+                  <p className="text-xs text-slate-300">
+                    Người dùng đăng nhập trực tiếp bằng tên đăng ký (không dùng email)
+                  </p>
                 </div>
               </div>
               <button
@@ -391,14 +464,16 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser, onA
               )}
 
               <div>
-                <label className="text-xs font-bold text-slate-700 mb-1 block">
-                  Họ và tên người dùng
+                <label className="text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                  <UserIcon className="h-3.5 w-3.5 text-purple-600" />
+                  Tên đăng ký (Dùng để đăng nhập) <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="text"
-                  value={name}
-                  onChange={e => setName(e.target.value)}
-                  placeholder="VD: Nguyễn Văn A"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="VD: Nguyễn Văn A hoặc nguyenvana"
+                  maxLength={80}
                   className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-medium text-slate-900 focus:border-purple-600 focus:outline-hidden focus:ring-2 focus:ring-purple-600/20"
                   required
                 />
@@ -406,44 +481,33 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser, onA
 
               <div>
                 <label className="text-xs font-bold text-slate-700 mb-1 block">
-                  Tên đăng nhập / Email
+                  {editingUser
+                    ? 'Mật khẩu mới (Bỏ trống nếu giữ nguyên mật khẩu cũ)'
+                    : 'Mật khẩu đăng nhập'}
+                  {!editingUser && <span className="text-rose-500"> *</span>}
                 </label>
                 <input
-                  type="email"
-                  value={email}
-                  onChange={e => setEmail(e.target.value)}
-                  placeholder="VD: username@due.edu.vn"
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-medium text-slate-900 focus:border-purple-600 focus:outline-hidden focus:ring-2 focus:ring-purple-600/20 font-mono"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-bold text-slate-700 mb-1 block">
-                  Mật khẩu đăng nhập
-                </label>
-                <input
-                  type="text"
+                  type="password"
                   value={password}
-                  onChange={e => setPassword(e.target.value)}
-                  placeholder="Ít nhất 4 ký tự..."
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-medium text-slate-900 focus:border-purple-600 focus:outline-hidden focus:ring-2 focus:ring-purple-600/20 font-mono"
-                  required
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Ít nhất 6 ký tự..."
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-medium text-slate-900 focus:border-purple-600 focus:outline-hidden focus:ring-2 focus:ring-purple-600/20"
+                  required={!editingUser}
                 />
               </div>
 
               <div>
                 <label className="text-xs font-bold text-slate-700 mb-1 block">
-                  Vai trò hệ thống (Role)
+                  Vai trò hệ thống
                 </label>
                 <select
                   value={role}
-                  onChange={e => setRole(e.target.value as UserRole)}
+                  onChange={(e) => setRole(e.target.value as UserRole)}
                   className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-medium text-slate-900 focus:border-purple-600 focus:outline-hidden focus:ring-2 focus:ring-purple-600/20 bg-white"
                 >
-                  <option value="staff">🏫 Cán bộ Khoa / Giảng đường (Staff)</option>
-                  <option value="technician">🛠️ Kỹ thuật viên (Maintenance Technician)</option>
-                  <option value="admin">🔑 Quản trị viên (Admin)</option>
+                  <option value="staff">Cán bộ Khoa / Giảng đường</option>
+                  <option value="technician">Kỹ thuật viên (Bộ phận quản trị)</option>
+                  <option value="admin">Quản trị viên (Admin)</option>
                 </select>
               </div>
 
@@ -453,11 +517,13 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser, onA
                 </label>
                 <select
                   value={department}
-                  onChange={e => setDepartment(e.target.value)}
+                  onChange={(e) => setDepartment(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-medium text-slate-900 focus:border-purple-600 focus:outline-hidden focus:ring-2 focus:ring-purple-600/20 bg-white"
                 >
-                  {facultyList.map(fac => (
-                    <option key={fac} value={fac}>{fac}</option>
+                  {facultyList.map((fac) => (
+                    <option key={fac} value={fac}>
+                      {fac}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -473,17 +539,16 @@ export const UserManagement: React.FC<UserManagementProps> = ({ currentUser, onA
                 </button>
                 <button
                   type="submit"
-                  className="rounded-xl bg-purple-600 hover:bg-purple-700 px-5 py-2 text-xs font-bold text-white transition shadow-sm"
+                  disabled={isSaving}
+                  className="rounded-xl bg-purple-600 hover:bg-purple-700 disabled:opacity-60 px-5 py-2 text-xs font-bold text-white transition shadow-sm"
                 >
-                  {editingUser ? 'Lưu Thay Đổi' : 'Tạo Tài Khoản'}
+                  {isSaving ? 'Đang lưu...' : editingUser ? 'Lưu Thay Đổi' : 'Tạo Tài Khoản'}
                 </button>
               </div>
             </form>
-
           </div>
         </div>
       )}
-
     </div>
   );
 };

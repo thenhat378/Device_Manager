@@ -76,26 +76,22 @@ import {
 } from './lib/telegramRoomQr';
 
 export default function App() {
-  const [currentUser, setCurrentUser] = useState<User | null>(() => {
-    try {
-      const saved = localStorage.getItem('current_user');
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [authToken, setAuthToken] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>('devices');
   const [isAdminProfileOpen, setIsAdminProfileOpen] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isChatbotOpen, setIsChatbotOpen] = useState(false);
 
+  // Clean up any legacy client-side auth storage from previous versions
   useEffect(() => {
-    if (currentUser) {
-      localStorage.setItem('current_user', JSON.stringify(currentUser));
-    } else {
+    try {
       localStorage.removeItem('current_user');
+      localStorage.removeItem('DUE_REGISTERED_USERS_V1');
+    } catch {
+      // Ignore storage access errors in restricted iframes
     }
-  }, [currentUser]);
+  }, []);
 
   useEffect(() => {
     if (currentUser?.role === 'staff') {
@@ -1494,6 +1490,13 @@ export default function App() {
       <Header
         currentUser={currentUser}
         onLogout={() => {
+          if (authToken) {
+            fetch('/api/auth/logout', {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${authToken}` }
+            }).catch(() => {});
+          }
+          setAuthToken(null);
           setCurrentUser(null);
           addToast('Đã đăng xuất', 'Bạn đã đăng xuất khỏi hệ thống.', 'info');
         }}
@@ -1553,9 +1556,10 @@ export default function App() {
       {!currentUser ? (
         <LoginForm
           faculties={facultyOptions}
-          onLoginSuccess={(u) => {
+          onLoginSuccess={(u, token) => {
+            setAuthToken(token);
             setCurrentUser(u);
-            addToast('Đăng nhập thành công', `Xin chào ${u.name}!`, 'success');
+            addToast('Đăng nhập thành công', `Xin chào ${u.username || u.name}!`, 'success');
           }}
           onOpenQuickReport={() => {
             setPublicReportRoom({ room: '', lectureHall: '' });
@@ -1715,6 +1719,7 @@ export default function App() {
             {activeTab === 'users' && currentUser?.role === 'admin' && (
               <UserManagement
                 currentUser={currentUser}
+                authToken={authToken}
                 faculties={facultyOptions}
                 onAddToast={addToast}
               />
@@ -1769,6 +1774,7 @@ export default function App() {
           isOpen={isAdminProfileOpen}
           onClose={() => setIsAdminProfileOpen(false)}
           currentUser={currentUser}
+          authToken={authToken}
           onUpdateUser={(updated) => setCurrentUser(updated)}
           onAddToast={addToast}
         />

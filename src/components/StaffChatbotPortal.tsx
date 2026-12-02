@@ -143,7 +143,7 @@ export const StaffChatbotPortal: React.FC<StaffChatbotPortalProps> = ({
 - Đơn vị: ${currentUser.department || 'Khoa / Giảng đường'}
 - Mức độ khẩn: ${draft.severity.toUpperCase()}
 - Nội dung sự cố: ${draft.description}
-- Cán bộ báo: ${currentUser.name} (${currentUser.email})
+- Cán bộ báo: ${currentUser.username || currentUser.name}
 - Thời gian báo: ${timeStr}
 -> Kính gửi Kỹ thuật viên CSVC qua Telegram Bot ${TELEGRAM_BOT_DISPLAY_NAME} tiếp nhận xử lý!`;
   };

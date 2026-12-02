@@ -2,17 +2,18 @@
   "entities": {
     "User": {
       "title": "User",
-      "description": "System user",
+      "description": "System user authenticated by registered username",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
-        "name": { "type": "string" },
+        "username": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
         "email": { "type": "string" },
         "role": { "type": "string", "enum": ["admin", "technician", "staff"] },
-        "department": { "type": "string" },
+        "department": { "type": "string", "maxLength": 150 },
         "avatar": { "type": "string" }
       },
-      "required": ["id", "name", "email", "role", "department"]
+      "required": ["id", "username", "name", "role", "department"]
     },
     "Device": {
       "title": "Device",

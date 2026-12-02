@@ -9,6 +9,7 @@ import { getFirestore, doc, updateDoc, collection, getDocs, query, where } from 
 import fs from 'fs';
 import { createTelegramBotService } from './src/server/telegramBotService.ts';
 import { registerAiTriageRoutes } from './src/server/aiTriageService.ts';
+import { createAuthService } from './src/server/authService.ts';
 import {
   computeHardwareFingerprint,
   buildWindowsProbePs1File
@@ -90,6 +91,10 @@ async function startServer() {
   app.get('/api/health', (req, res) => {
     res.json({ status: 'ok', serverTime: new Date().toISOString() });
   });
+
+  // Server-side username authentication & user management APIs
+  const authService = createAuthService();
+  authService.registerRoutes(app);
 
   // Devices CRUD
   app.get('/api/devices', async (req, res) => {
