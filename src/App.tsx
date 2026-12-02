@@ -19,7 +19,8 @@ import {
   KnowledgeBaseEntry,
   AiIncidentAnalysisResult,
   RepairHistoryEvent,
-  FunctionalUnit
+  FunctionalUnit,
+  CampusArea
 } from './types';
 import { db, auth } from './lib/firebase';
 import { 
@@ -38,7 +39,7 @@ import {
 } from 'firebase/firestore';
 import { handleFirestoreError, OperationType } from './lib/errorHandling';
 import { DEFAULT_KNOWLEDGE_BASE_ENTRIES } from './data/knowledgeBaseDefaults';
-import { FACULTIES } from './data/mockData';
+import { FACULTIES, LECTURE_HALLS } from './data/mockData';
 import {
   FunctionalUnitDraft,
   buildDefaultFunctionalUnits,
@@ -47,11 +48,21 @@ import {
   normalizeUnitCompareKey,
   slugifyUnitId
 } from './utils/unitUtils';
+import {
+  CampusAreaDraft,
+  DEFAULT_FUNCTIONAL_ZONES,
+  buildDefaultCampusAreas,
+  mergeAreaNames,
+  normalizeAreaCompareKey,
+  normalizeUniqueAreaCodes,
+  slugifyAreaId
+} from './utils/areaUtils';
 import { Header } from './components/Header';
 import { Sidebar, AppTab } from './components/Sidebar';
 import { LoginForm } from './components/LoginForm';
 import { DeviceManagement } from './components/DeviceManagement';
 import { UnitManagement } from './components/UnitManagement';
+import { AreaManagement } from './components/AreaManagement';
 import { IncidentCenter } from './components/IncidentCenter';
 import { MaintenanceForm } from './components/MaintenanceForm';
 import { DeviceTransferManagement } from './components/DeviceTransferManagement';
@@ -132,12 +143,19 @@ export default function App() {
   const [knowledgeBase, setKnowledgeBase] = useState<KnowledgeBaseEntry[]>([]);
   const [units, setUnits] = useState<FunctionalUnit[]>([]);
   const hasSeededUnitsRef = useRef(false);
+  const [areas, setAreas] = useState<CampusArea[]>([]);
+  const hasSeededAreasRef = useRef(false);
   const [selectedTransferDeviceId, setSelectedTransferDeviceId] = useState<string | null>(null);
   const [selectedInventoryDevice, setSelectedInventoryDevice] = useState<Device | null>(null);
 
   const facultyOptions = useMemo(
     () => mergeUnitNames(units, devices, FACULTIES),
     [units, devices]
+  );
+
+  const areaOptions = useMemo(
+    () => mergeAreaNames(areas, devices),
+    [areas, devices]
   );
 
   // Toast Notifications State
@@ -362,6 +380,48 @@ export default function App() {
       }
     );
     return () => unsubUnits();
+  }, []);
+
+  // Sync Campus Areas catalog (Khu Giảng đường & Khu Chức năng) in real-time
+  useEffect(() => {
+    const areasDocRef = doc(db, 'settings', 'campus_areas');
+    const unsubAreas = onSnapshot(
+      areasDocRef,
+      (snapshot) => {
+        if (snapshot.exists() && Array.isArray(snapshot.data()?.items)) {
+          const loaded = snapshot.data().items as CampusArea[];
+          const { areas: normalizedAreas, changed } = normalizeUniqueAreaCodes(loaded);
+          setAreas(normalizedAreas);
+          if (changed) {
+            setDoc(areasDocRef, {
+              items: normalizedAreas,
+              updatedAt: new Date().toISOString()
+            }).catch((err) => {
+              console.warn('Auto-heal campus_areas codes warning:', err);
+            });
+          }
+          return;
+        }
+        const seeded = buildDefaultCampusAreas(LECTURE_HALLS, DEFAULT_FUNCTIONAL_ZONES);
+        setAreas(seeded);
+        if (!hasSeededAreasRef.current) {
+          hasSeededAreasRef.current = true;
+          setDoc(areasDocRef, {
+            items: seeded,
+            updatedAt: new Date().toISOString()
+          }).catch((err) => {
+            console.warn('Auto-seed campus_areas warning:', err);
+          });
+        }
+      },
+      (error) => {
+        console.warn('Campus areas sync fallback:', error);
+        setAreas(prev =>
+          prev.length > 0 ? prev : buildDefaultCampusAreas(LECTURE_HALLS, DEFAULT_FUNCTIONAL_ZONES)
+        );
+      }
+    );
+    return () => unsubAreas();
   }, []);
 
   // Fetch from Express backend on mount
@@ -1464,6 +1524,135 @@ export default function App() {
     return toAdd.length;
   };
 
+  // Campus Areas CRUD Handlers (persisted in Firestore settings/campus_areas)
+  const persistAreasCatalog = async (nextAreas: CampusArea[], operation: OperationType) => {
+    try {
+      const cleaned = nextAreas.map(a => sanitizeForFirestore(a));
+      await setDoc(doc(db, 'settings', 'campus_areas'), {
+        items: cleaned,
+        updatedAt: new Date().toISOString()
+      });
+      setAreas(cleaned);
+    } catch (err) {
+      handleFirestoreError(err, operation, 'settings/campus_areas');
+      throw err;
+    }
+  };
+
+  const handleAddArea = async (draft: CampusAreaDraft) => {
+    const now = new Date().toISOString();
+    const baseId = slugifyAreaId(draft.name);
+    const existingIds = new Set(areas.map(a => a.id));
+    let finalId = baseId;
+    let counter = 2;
+    while (existingIds.has(finalId)) {
+      finalId = `${baseId}-${counter}`;
+      counter++;
+    }
+
+    const newArea: CampusArea = {
+      id: finalId,
+      code: draft.code,
+      name: draft.name,
+      type: draft.type,
+      floors: draft.floors || '',
+      description: draft.description || '',
+      isActive: draft.isActive,
+      createdAt: now,
+      updatedAt: now
+    };
+
+    await persistAreasCatalog([...areas, newArea], OperationType.CREATE);
+    addToast(
+      'Đã thêm khu vực mới',
+      `Khu vực "${newArea.name}" (${newArea.code}) đã được thêm vào danh mục.`,
+      'success'
+    );
+  };
+
+  const handleUpdateArea = async (
+    id: string,
+    draft: CampusAreaDraft,
+    options?: { syncDevicesFromOldName?: string }
+  ) => {
+    const now = new Date().toISOString();
+    const nextAreas = areas.map(area =>
+      area.id === id
+        ? {
+            ...area,
+            code: draft.code,
+            name: draft.name,
+            type: draft.type,
+            floors: draft.floors || '',
+            description: draft.description || '',
+            isActive: draft.isActive,
+            updatedAt: now
+          }
+        : area
+    );
+
+    await persistAreasCatalog(nextAreas, OperationType.UPDATE);
+
+    let syncedDeviceCount = 0;
+    if (options?.syncDevicesFromOldName) {
+      const oldKey = normalizeAreaCompareKey(options.syncDevicesFromOldName);
+      const affectedDevices = devices.filter(
+        d => normalizeAreaCompareKey(d.location?.lectureHall || '') === oldKey
+      );
+      for (const dev of affectedDevices) {
+        try {
+          await updateDoc(doc(db, 'devices', dev.id), {
+            location: {
+              ...dev.location,
+              lectureHall: draft.name
+            },
+            updatedAt: now
+          });
+          syncedDeviceCount++;
+        } catch (err) {
+          console.warn(`Failed syncing device ${dev.id} lectureHall:`, err);
+        }
+      }
+    }
+
+    addToast(
+      'Đã cập nhật khu vực',
+      syncedDeviceCount > 0
+        ? `Đã cập nhật "${draft.name}" và đồng bộ ${syncedDeviceCount} thiết bị liên quan.`
+        : `Thông tin khu vực "${draft.name}" đã được lưu thành công.`,
+      'success'
+    );
+  };
+
+  const handleDeleteArea = async (id: string) => {
+    const target = areas.find(a => a.id === id);
+    const nextAreas = areas.filter(a => a.id !== id);
+    await persistAreasCatalog(nextAreas, OperationType.DELETE);
+    addToast(
+      'Đã xóa khu vực',
+      target ? `Đã xóa "${target.name}" khỏi bảng danh mục khu vực.` : 'Đã xóa khu vực khỏi danh mục.',
+      'info'
+    );
+  };
+
+  const handleRestoreDefaultAreas = async (): Promise<number> => {
+    const existingKeys = new Set(areas.map(a => normalizeAreaCompareKey(a.name)));
+    const existingIds = new Set(areas.map(a => a.id));
+    const defaults = buildDefaultCampusAreas(LECTURE_HALLS, DEFAULT_FUNCTIONAL_ZONES);
+    const toAdd = defaults.filter(
+      d => !existingKeys.has(normalizeAreaCompareKey(d.name)) && !existingIds.has(d.id)
+    );
+    if (toAdd.length === 0) return 0;
+
+    await persistAreasCatalog([...areas, ...toAdd], OperationType.UPDATE);
+    addToast(
+      'Đã bổ sung khu vực mặc định',
+      `Đã thêm lại ${toAdd.length} khu giảng đường và khu chức năng chuẩn.`,
+      'success'
+    );
+    return toAdd.length;
+  };
+
 
 
   // Camera QR Scanner Trigger
@@ -1488,6 +1677,7 @@ export default function App() {
         roomType={publicReportRoom.roomType}
         initialCode={publicReportRoom.initialCode}
         units={units}
+        areas={areas}
         onExitToApp={() => {
           setPublicReportRoom(null);
           if (typeof window !== 'undefined') {
@@ -1620,6 +1810,7 @@ export default function App() {
               <DeviceManagement
                 devices={devices}
                 faculties={facultyOptions}
+                lectureHalls={areaOptions}
                 currentUser={currentUser}
                 onAddDevice={handleAddDevice}
                 onUpdateDevice={handleUpdateDevice}
@@ -1645,6 +1836,17 @@ export default function App() {
                 onUpdateUnit={handleUpdateUnit}
                 onDeleteUnit={handleDeleteUnit}
                 onRestoreDefaultUnits={handleRestoreDefaultUnits}
+              />
+            )}
+
+            {activeTab === 'areas' && currentUser?.role !== 'staff' && (
+              <AreaManagement
+                areas={areas}
+                devices={devices}
+                onAddArea={handleAddArea}
+                onUpdateArea={handleUpdateArea}
+                onDeleteArea={handleDeleteArea}
+                onRestoreDefaultAreas={handleRestoreDefaultAreas}
               />
             )}
 
@@ -1716,6 +1918,7 @@ export default function App() {
                 devices={devices}
                 transfers={transfers}
                 faculties={facultyOptions}
+                lectureHalls={areaOptions}
                 currentUser={currentUser}
                 onAddTransfer={handleAddTransfer}
                 onOpenScanner={handleOpenScannerWithCallback}
@@ -1789,6 +1992,7 @@ export default function App() {
         isOpen={isBatchQRPrintOpen}
         onClose={() => setIsBatchQRPrintOpen(false)}
         devices={devices}
+        lectureHalls={areaOptions}
       />
 
       {/* Classroom & Department QR Code Batch Printer Modal */}
@@ -1797,6 +2001,7 @@ export default function App() {
         onClose={() => setIsRoomQRPrintOpen(false)}
         devices={devices}
         units={units}
+        areas={areas}
         faculties={facultyOptions}
       />
 

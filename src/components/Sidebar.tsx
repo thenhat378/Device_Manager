@@ -13,12 +13,13 @@ import {
   Bot,
   Sparkles,
   BookOpen,
-  Building2
+  Building2,
+  MapPin
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { getAvatarUrl } from '../utils';
 
-export type AppTab = 'devices' | 'units' | 'incidents' | 'knowledge_base' | 'maintenance' | 'transfers' | 'analytics' | 'users' | 'inventory';
+export type AppTab = 'devices' | 'units' | 'areas' | 'incidents' | 'knowledge_base' | 'maintenance' | 'transfers' | 'analytics' | 'users' | 'inventory';
 
 interface SidebarProps {
   activeTab: AppTab;
@@ -52,6 +53,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'units' as const,
       label: 'Đơn Vị Chức Năng',
       icon: Building2,
+      roles: ['admin', 'technician'] as UserRole[]
+    },
+    {
+      id: 'areas' as const,
+      label: 'Khu Vực & Giảng Đường',
+      icon: MapPin,
       roles: ['admin', 'technician'] as UserRole[]
     },
     {

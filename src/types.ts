@@ -25,6 +25,20 @@ export interface FunctionalUnit {
   updatedAt: string;
 }
 
+export type CampusAreaType = 'lecture_hall' | 'functional_zone';
+
+export interface CampusArea {
+  id: string;
+  code: string;
+  name: string;
+  type: CampusAreaType;
+  floors?: string;
+  description?: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type DeviceStatus = 'active' | 'maintenance_needed' | 'damaged' | 'decommissioned' | 'spare';
 
 export type DeviceCategory = string;

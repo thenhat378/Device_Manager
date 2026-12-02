@@ -26,12 +26,14 @@ interface BatchQRPrintModalProps {
   isOpen: boolean;
   onClose: () => void;
   devices: Device[];
+  lectureHalls?: string[];
 }
 
 export const BatchQRPrintModal: React.FC<BatchQRPrintModalProps> = ({
   isOpen,
   onClose,
-  devices
+  devices,
+  lectureHalls
 }) => {
   const [selectedIds, setSelectedIds] = useState<string[]>(() => devices.map(d => d.id));
   const [gridDensity, setGridDensity] = useState<6 | 8 | 12>(8); // Labels per A4 page
@@ -42,9 +44,10 @@ export const BatchQRPrintModal: React.FC<BatchQRPrintModalProps> = ({
 
   if (!isOpen) return null;
 
+  const baseHalls = lectureHalls && lectureHalls.length > 0 ? lectureHalls : LECTURE_HALLS;
   const availableLectureHalls = Array.from(
     new Set([
-      ...LECTURE_HALLS,
+      ...baseHalls,
       ...devices.map(d => (d.location?.lectureHall || '').trim()).filter(Boolean)
     ])
   );

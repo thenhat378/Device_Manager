@@ -134,6 +134,23 @@
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["code", "name", "type", "isActive", "createdAt", "updatedAt"]
+    },
+    "CampusArea": {
+      "title": "CampusArea",
+      "description": "University campus area including lecture halls and functional zones",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 32 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 150 },
+        "type": { "type": "string", "enum": ["lecture_hall", "functional_zone"] },
+        "floors": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 500 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "code", "name", "type", "isActive", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -160,6 +177,10 @@
     "/settings/functional_units": {
       "schema": { "$ref": "FunctionalUnit" },
       "description": "Editable catalog of university functional units, departments, and faculties stored in settings"
+    },
+    "/settings/campus_areas": {
+      "schema": { "$ref": "CampusArea" },
+      "description": "Editable catalog of campus lecture halls and functional zones stored in settings"
     },
     "/settings/user_accounts": {
       "schema": { "$ref": "User" },

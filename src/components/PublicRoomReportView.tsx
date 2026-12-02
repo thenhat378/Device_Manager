@@ -14,7 +14,7 @@ import {
   formatRoomLocation
 } from '../lib/telegramRoomQr';
 import { FACULTIES, LECTURE_HALLS } from '../data/mockData';
-import { FunctionalUnit } from '../types';
+import { CampusArea, FunctionalUnit } from '../types';
 import {
   DEFAULT_DEPARTMENT_ZONES,
   getDefaultZoneForUnitType
@@ -47,6 +47,7 @@ interface PublicRoomReportViewProps {
   roomType?: RoomLocationKind;
   initialCode?: string;
   units?: FunctionalUnit[];
+  areas?: CampusArea[];
   onExitToApp?: () => void;
 }
 
@@ -190,10 +191,32 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
   roomType: initialRoomType,
   initialCode = '',
   units: initialUnits = [],
+  areas: initialAreas = [],
   onExitToApp
 }) => {
   const initialFaculty = initialFacultyProp.trim() || readFacultyFromUrl();
   const hasInitialContext = Boolean(initialRoom.trim() || initialCode.trim());
+
+  const lectureHallOptions = React.useMemo(() => {
+    const activeHalls = initialAreas
+      .filter(a => a.isActive && a.type === 'lecture_hall')
+      .map(a => a.name.trim())
+      .filter(Boolean);
+    return activeHalls.length > 0 ? activeHalls : LECTURE_HALLS;
+  }, [initialAreas]);
+
+  const departmentZoneOptions = React.useMemo(() => {
+    const activeZones = initialAreas
+      .filter(a => a.isActive && a.type === 'functional_zone')
+      .map(a => a.name.trim())
+      .filter(Boolean);
+    const activeHalls = initialAreas
+      .filter(a => a.isActive && a.type === 'lecture_hall')
+      .map(a => a.name.trim())
+      .filter(Boolean);
+    const merged = Array.from(new Set([...activeZones, ...activeHalls]));
+    return merged.length > 0 ? merged : DEFAULT_DEPARTMENT_ZONES;
+  }, [initialAreas]);
 
   // Mode: 'scan' (location picker / barcode scanner) vs 'chat' (active instant room report)
   const [viewMode, setViewMode] = useState<'scan' | 'chat'>(hasInitialContext ? 'chat' : 'scan');
@@ -202,11 +225,11 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
 
   // Direct Desktop Location Picker State (Giảng đường vs Phòng ban)
   const [pickerMode, setPickerMode] = useState<RoomLocationKind>('classroom');
-  const [pickerHall, setPickerHall] = useState<string>(LECTURE_HALLS[2] || 'Giảng đường D');
+  const [pickerHall, setPickerHall] = useState<string>(lectureHallOptions[0] || LECTURE_HALLS[0] || 'Giảng đường A');
   const [pickerClassRoom, setPickerClassRoom] = useState<string>('');
   const [pickerClassFaculty, setPickerClassFaculty] = useState<string>('Phòng Cơ sở vật chất');
   const [pickerDeptUnit, setPickerDeptUnit] = useState<string>('');
-  const [pickerDeptZone, setPickerDeptZone] = useState<string>(DEFAULT_DEPARTMENT_ZONES[0] || 'Nhà Điều hành');
+  const [pickerDeptZone, setPickerDeptZone] = useState<string>(departmentZoneOptions[0] || DEFAULT_DEPARTMENT_ZONES[0] || 'Nhà Điều hành');
   const [pickerDeptRoom, setPickerDeptRoom] = useState<string>('');
 
   // Resolved Room & Devices Context
@@ -1061,7 +1084,7 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
                             onChange={e => setPickerHall(e.target.value)}
                             className="w-full min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-[#0F4C81] focus:outline-none"
                           >
-                            {LECTURE_HALLS.map(h => (
+                            {lectureHallOptions.map(h => (
                               <option key={h} value={h}>
                                 {h}
                               </option>
@@ -1148,7 +1171,7 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
                             onChange={e => setPickerDeptZone(e.target.value)}
                             className="w-full min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-[#065F46] focus:outline-none"
                           >
-                            {DEFAULT_DEPARTMENT_ZONES.map(z => (
+                            {departmentZoneOptions.map(z => (
                               <option key={z} value={z}>
                                 {z}
                               </option>

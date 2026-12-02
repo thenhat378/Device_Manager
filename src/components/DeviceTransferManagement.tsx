@@ -35,6 +35,7 @@ interface DeviceTransferManagementProps {
   onOpenScanner: (callback: (sn: string) => void) => void;
   initialSelectedDeviceId?: string | null;
   faculties?: string[];
+  lectureHalls?: string[];
 }
 
 export const DeviceTransferManagement: React.FC<DeviceTransferManagementProps> = ({
@@ -44,9 +45,11 @@ export const DeviceTransferManagement: React.FC<DeviceTransferManagementProps> =
   onAddTransfer,
   onOpenScanner,
   initialSelectedDeviceId,
-  faculties
+  faculties,
+  lectureHalls
 }) => {
   const facultyList = faculties && faculties.length > 0 ? faculties : FACULTIES;
+  const lectureHallList = lectureHalls && lectureHalls.length > 0 ? lectureHalls : LECTURE_HALLS;
   const [activeView, setActiveView] = useState<'history' | 'timeline'>('history');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<string>('ALL');
@@ -67,7 +70,7 @@ export const DeviceTransferManagement: React.FC<DeviceTransferManagementProps> =
 
   // Form Fields
   const [targetFaculty, setTargetFaculty] = useState<string>('Phòng Cơ Sở Vật Chất');
-  const [targetLectureHall, setTargetLectureHall] = useState<string>(LECTURE_HALLS[0]);
+  const [targetLectureHall, setTargetLectureHall] = useState<string>(lectureHallList[0] || LECTURE_HALLS[0]);
   const [targetRoom, setTargetRoom] = useState<string>('Phòng A101');
   const [reason, setReason] = useState<string>('');
   const [transferDate, setTransferDate] = useState<string>(() => {
@@ -181,7 +184,7 @@ export const DeviceTransferManagement: React.FC<DeviceTransferManagementProps> =
       if (!reason) setReason('Thu hồi về kho Phòng Cơ sở vật chất để phục vụ kiểm kê, bảo dưỡng và điều phối lại');
     } else {
       setTargetFaculty(facultyList[0]);
-      setTargetLectureHall(LECTURE_HALLS[0]);
+      setTargetLectureHall(lectureHallList[0] || LECTURE_HALLS[0]);
       setTargetRoom('Phòng A101');
       if (reason.includes('Thu hồi')) setReason('');
     }
@@ -433,8 +436,8 @@ export const DeviceTransferManagement: React.FC<DeviceTransferManagementProps> =
               onChange={(e) => setFilterLectureHall(e.target.value)}
               className="bg-white border border-slate-300 text-slate-700 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer max-w-[180px] truncate"
             >
-              <option value="ALL">Tất cả Giảng đường / Khu Nhà</option>
-              {LECTURE_HALLS.map(hall => (
+              <option value="ALL">Tất cả Giảng đường / Khu vực</option>
+              {lectureHallList.map(hall => (
                 <option key={hall} value={hall}>{hall}</option>
               ))}
             </select>

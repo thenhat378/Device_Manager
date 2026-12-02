@@ -1,4 +1,4 @@
-import { Device, FunctionalUnit, FunctionalUnitType } from '../types';
+import { CampusArea, Device, FunctionalUnit, FunctionalUnitType } from '../types';
 import { LECTURE_HALLS } from '../data/mockData';
 import {
   RoomLocationKind,
@@ -315,8 +315,16 @@ export function buildQrLocationCatalog(params: {
   return { classrooms, departments };
 }
 
-export function getClassroomHallOptions(classrooms: QrLocationEntry[]): string[] {
-  const set = new Set<string>(DEFAULT_CLASSROOM_HALLS);
+export function getClassroomHallOptions(
+  classrooms: QrLocationEntry[],
+  areas?: CampusArea[]
+): string[] {
+  const activeLectureHalls = (areas || [])
+    .filter(a => a.isActive && a.type === 'lecture_hall')
+    .map(a => a.name.trim())
+    .filter(Boolean);
+  const baseHalls = activeLectureHalls.length > 0 ? activeLectureHalls : DEFAULT_CLASSROOM_HALLS;
+  const set = new Set<string>(baseHalls);
   classrooms.forEach(c => {
     const h = (c.lectureHall || '').trim();
     if (h && !isDepartmentOnlyZone(h)) {
@@ -326,7 +334,10 @@ export function getClassroomHallOptions(classrooms: QrLocationEntry[]): string[]
   return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
 }
 
-export function getDepartmentZoneOptions(departments: QrLocationEntry[]): string[] {
+export function getDepartmentZoneOptions(
+  departments: QrLocationEntry[],
+  areas?: CampusArea[]
+): string[] {
   const seen = new Set<string>();
   const ordered: string[] = [];
 
@@ -339,7 +350,19 @@ export function getDepartmentZoneOptions(departments: QrLocationEntry[]): string
     ordered.push(clean);
   };
 
-  DEFAULT_DEPARTMENT_ZONES.forEach(pushUnique);
+  const activeFunctionalZones = (areas || [])
+    .filter(a => a.isActive && a.type === 'functional_zone')
+    .map(a => a.name);
+  const activeLectureHalls = (areas || [])
+    .filter(a => a.isActive && a.type === 'lecture_hall')
+    .map(a => a.name);
+
+  if (activeFunctionalZones.length > 0 || activeLectureHalls.length > 0) {
+    activeFunctionalZones.forEach(pushUnique);
+    activeLectureHalls.forEach(pushUnique);
+  } else {
+    DEFAULT_DEPARTMENT_ZONES.forEach(pushUnique);
+  }
   departments.forEach(d => pushUnique(d.lectureHall));
 
   return ordered;

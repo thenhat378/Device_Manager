@@ -53,6 +53,7 @@ interface DeviceManagementProps {
   onTransferDevice?: (device: Device) => void;
   onImportDevices?: (devices: Device[]) => void;
   faculties?: string[];
+  lectureHalls?: string[];
 }
 
 export const DeviceManagement: React.FC<DeviceManagementProps> = ({
@@ -69,7 +70,8 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
   onReportIncidentForDevice,
   onTransferDevice,
   onImportDevices,
-  faculties
+  faculties,
+  lectureHalls
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedLectureHall, setSelectedLectureHall] = useState<string>('ALL');
@@ -218,12 +220,13 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
     return Array.from(new Set(combined.map(c => c.trim()))).filter(Boolean);
   }, [devices, faculties]);
 
-  // Get all unique lecture halls (predefined + any custom lecture halls in devices)
+  // Get all unique lecture halls / campus areas (synced catalog + any custom halls in devices)
   const availableLectureHalls = React.useMemo(() => {
+    const baseList = lectureHalls && lectureHalls.length > 0 ? lectureHalls : LECTURE_HALLS;
     const customHalls = devices.map(d => d.location.lectureHall);
-    const combined = [...LECTURE_HALLS, ...customHalls];
+    const combined = [...baseList, ...customHalls];
     return Array.from(new Set(combined.map(c => c.trim()))).filter(Boolean);
-  }, [devices]);
+  }, [devices, lectureHalls]);
 
   const [viewMode, setViewMode] = useState<'table' | 'lecture_halls'>('table');
 
@@ -305,7 +308,7 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
     name: '',
     category: 'Máy chiếu' as DeviceCategory,
     faculty: availableFaculties[0] || FACULTIES[0],
-    lectureHall: LECTURE_HALLS[0],
+    lectureHall: availableLectureHalls[0] || LECTURE_HALLS[0],
     room: 'Phòng A101',
     status: 'active' as DeviceStatus,
     purchaseDate: new Date().toISOString().split('T')[0],
@@ -325,7 +328,7 @@ export const DeviceManagement: React.FC<DeviceManagementProps> = ({
       name: '',
       category: 'Máy chiếu',
       faculty: availableFaculties[0] || FACULTIES[0],
-      lectureHall: LECTURE_HALLS[0],
+      lectureHall: availableLectureHalls[0] || LECTURE_HALLS[0],
       room: 'Phòng A101',
       status: 'active',
       purchaseDate: new Date().toISOString().split('T')[0],

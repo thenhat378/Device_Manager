@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { Device, FunctionalUnit } from '../types';
+import { CampusArea, Device, FunctionalUnit } from '../types';
 import { FACULTIES } from '../data/mockData';
 import { DUELogo } from './DUELogo';
 import {
@@ -58,6 +58,7 @@ interface RoomQRPrintModalProps {
   onClose: () => void;
   devices: Device[];
   units?: FunctionalUnit[];
+  areas?: CampusArea[];
   initialRoomKey?: string;
   faculties?: string[];
 }
@@ -70,6 +71,7 @@ export const RoomQRPrintModal: React.FC<RoomQRPrintModalProps> = ({
   onClose,
   devices,
   units = [],
+  areas = [],
   initialRoomKey,
   faculties
 }) => {
@@ -134,13 +136,13 @@ export const RoomQRPrintModal: React.FC<RoomQRPrintModalProps> = ({
   );
 
   const classroomHallOptions = useMemo(
-    () => getClassroomHallOptions(catalog.classrooms),
-    [catalog.classrooms]
+    () => getClassroomHallOptions(catalog.classrooms, areas),
+    [catalog.classrooms, areas]
   );
 
   const departmentZoneOptions = useMemo(
-    () => getDepartmentZoneOptions(catalog.departments),
-    [catalog.departments]
+    () => getDepartmentZoneOptions(catalog.departments, areas),
+    [catalog.departments, areas]
   );
 
   const classroomFacultyOptions = useMemo(() => {
