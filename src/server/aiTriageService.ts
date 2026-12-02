@@ -22,12 +22,12 @@ function sanitizeText(val: unknown, maxLen = 1000): string {
 }
 
 function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || !apiKey.trim()) {
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.API_KEY || '').trim();
+  if (!apiKey) {
     throw new Error('MISSING_GEMINI_API_KEY');
   }
   return new GoogleGenAI({
-    apiKey: apiKey.trim(),
+    apiKey,
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build'
@@ -35,6 +35,32 @@ function getGeminiClient(): GoogleGenAI {
     }
   });
 }
+
+function formatGeminiUpstreamError(err: any, fallbackAction: string): { status: number; message: string } {
+  const raw = String(err?.message || err || '');
+  const upper = raw.toUpperCase();
+  if (upper.includes('API_KEY_INVALID') || upper.includes('PERMISSION_DENIED') || upper.includes('403')) {
+    return {
+      status: 403,
+      message:
+        'Khóa GEMINI_API_KEY không hợp lệ hoặc chưa có quyền truy cập. Vui lòng kiểm tra lại khóa trong mục Settings > Secrets.'
+    };
+  }
+  if (upper.includes('RESOURCE_EXHAUSTED') || upper.includes('429')) {
+    return {
+      status: 429,
+      message:
+        'Khóa GEMINI_API_KEY đã hết hạn mức sử dụng tạm thời. Vui lòng thử lại sau hoặc chọn khóa API có bật thanh toán trong Settings > Secrets.'
+    };
+  }
+  return {
+    status: 502,
+    message: `Không thể ${fallbackAction} qua Gemini AI: ${raw || 'Lỗi dịch vụ AI'}`
+  };
+}
+
+const MISSING_KEY_GUIDANCE =
+  'Máy chủ chưa được gắn khóa GEMINI_API_KEY. Vui lòng vào Settings > Secrets trong AI Studio để chọn hoặc thêm biến GEMINI_API_KEY, sau đó tải lại ứng dụng.';
 
 function normalizeVietnamese(str: string): string {
   return (str || '')
@@ -538,7 +564,7 @@ YÊU CẦU XỬ LÝ:
       ai = getGeminiClient();
     } catch {
       return res.status(503).json({
-        error: 'Máy chủ chưa được cấu hình GEMINI_API_KEY để thực hiện phân tích AI.'
+        error: MISSING_KEY_GUIDANCE
       });
     }
 
@@ -552,9 +578,8 @@ YÊU CẦU XỬ LÝ:
       res.json(result);
     } catch (err: any) {
       console.error('[AI Analyze Incident] Error:', err);
-      res.status(502).json({
-        error: `Không thể phân tích sự cố qua Gemini AI: ${err?.message || 'Lỗi dịch vụ AI'}`
-      });
+      const formatted = formatGeminiUpstreamError(err, 'phân tích sự cố');
+      res.status(formatted.status).json({ error: formatted.message });
     }
   });
 
@@ -590,7 +615,7 @@ YÊU CẦU XỬ LÝ:
       ai = getGeminiClient();
     } catch {
       return res.status(503).json({
-        error: 'Máy chủ chưa được cấu hình GEMINI_API_KEY để tổng hợp tri thức AI.'
+        error: MISSING_KEY_GUIDANCE
       });
     }
 
@@ -686,9 +711,8 @@ YÊU CẦU ĐẦU RA (tuân thủ độ dài và tiếng Việt chuẩn):
       res.json(draft);
     } catch (err: any) {
       console.error('[AI Generate KB Entry] Error:', err);
-      res.status(502).json({
-        error: `Không thể tổng hợp quy tắc tri thức qua Gemini AI: ${err?.message || 'Lỗi dịch vụ AI'}`
-      });
+      const formatted = formatGeminiUpstreamError(err, 'tổng hợp quy tắc tri thức');
+      res.status(formatted.status).json({ error: formatted.message });
     }
   });
 
@@ -699,7 +723,7 @@ YÊU CẦU ĐẦU RA (tuân thủ độ dài và tiếng Việt chuẩn):
       ai = getGeminiClient();
     } catch {
       return res.status(503).json({
-        error: 'Máy chủ chưa được cấu hình GEMINI_API_KEY để đánh giá mô hình AI.'
+        error: MISSING_KEY_GUIDANCE
       });
     }
 
@@ -764,9 +788,8 @@ YÊU CẦU ĐẦU RA (tuân thủ độ dài và tiếng Việt chuẩn):
       res.json(summary);
     } catch (err: any) {
       console.error('[AI Evaluate KB] Error:', err);
-      res.status(502).json({
-        error: `Lỗi khi chạy đánh giá Kho Tri Thức với Gemini AI: ${err?.message || 'Lỗi dịch vụ AI'}`
-      });
+      const formatted = formatGeminiUpstreamError(err, 'đánh giá Kho Tri Thức');
+      res.status(formatted.status).json({ error: formatted.message });
     }
   });
 
@@ -782,7 +805,7 @@ YÊU CẦU ĐẦU RA (tuân thủ độ dài và tiếng Việt chuẩn):
       ai = getGeminiClient();
     } catch {
       return res.status(503).json({
-        error: 'Chưa cấu hình GEMINI_API_KEY trên máy chủ.'
+        error: MISSING_KEY_GUIDANCE
       });
     }
 
@@ -839,9 +862,8 @@ Nếu người dùng đang báo hỏng thiết bị cụ thể (có dấu hiệu
       });
     } catch (err: any) {
       console.error('[AI Chat Assistant] Error:', err);
-      res.status(502).json({
-        error: `Lỗi trợ lý AI: ${err?.message || 'Không thể kết nối Gemini'}`
-      });
+      const formatted = formatGeminiUpstreamError(err, 'kết nối Trợ lý AI');
+      res.status(formatted.status).json({ error: formatted.message });
     }
   });
 }

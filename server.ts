@@ -443,7 +443,7 @@ async function startServer() {
   });
 
   async function getAiAnalysis(deviceName: string, room: string, description: string): Promise<string> {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = (process.env.GEMINI_API_KEY || process.env.API_KEY || '').trim();
     if (!apiKey) {
       console.warn("GEMINI_API_KEY is not defined, using fallback AI diagnostics.");
       return `nguyen_nhan_du_kien: "Chưa thể chẩn đoán tự động (Thiếu API Key)"
