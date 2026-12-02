@@ -93,8 +93,8 @@ async function startServer() {
     res.json({ status: 'ok', serverTime: new Date().toISOString() });
   });
 
-  // Server-side username authentication & user management APIs
-  const authService = createAuthService();
+  // Server-side username authentication & user management APIs (synced permanently with Firestore)
+  const authService = createAuthService(() => dbFirestore);
   authService.registerRoutes(app);
 
   // Devices CRUD

@@ -15,7 +15,8 @@ import {
   Building2,
   User as UserIcon,
   Loader2,
-  Check
+  Check,
+  RefreshCw
 } from 'lucide-react';
 import { getAvatarUrl } from '../utils';
 import {
@@ -280,13 +281,25 @@ export const UserManagement: React.FC<UserManagementProps> = ({
           </div>
         </div>
 
-        <button
-          onClick={handleOpenAddModal}
-          className="flex items-center justify-center gap-2 rounded-xl bg-purple-600 hover:bg-purple-700 px-5 py-2.5 text-xs font-bold text-white shadow-md transition transform active:scale-95 shrink-0"
-        >
-          <UserPlus className="h-4 w-4" />
-          Thêm Tài Khoản Mới
-        </button>
+        <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => loadAllUsers()}
+            disabled={isLoading}
+            className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-60 px-4 py-2.5 text-xs font-bold text-slate-700 transition"
+            title="Tải lại danh sách người dùng mới nhất từ cơ sở dữ liệu"
+          >
+            <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
+            Làm mới
+          </button>
+          <button
+            onClick={handleOpenAddModal}
+            className="flex items-center justify-center gap-2 rounded-xl bg-purple-600 hover:bg-purple-700 px-5 py-2.5 text-xs font-bold text-white shadow-md transition transform active:scale-95"
+          >
+            <UserPlus className="h-4 w-4" />
+            Thêm Tài Khoản Mới
+          </button>
+        </div>
       </div>
 
       {/* Filter & Search Bar */}

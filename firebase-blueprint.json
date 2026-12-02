@@ -160,6 +160,10 @@
     "/settings/functional_units": {
       "schema": { "$ref": "FunctionalUnit" },
       "description": "Editable catalog of university functional units, departments, and faculties stored in settings"
+    },
+    "/settings/user_accounts": {
+      "schema": { "$ref": "User" },
+      "description": "Persistent user account directory with salted scrypt password hashes synchronized across restarts"
     }
   }
 }
