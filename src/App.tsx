@@ -1084,7 +1084,12 @@ export default function App() {
     incidentId: string,
     technicianName: string,
     technicianUsername?: string,
-    technicianTelegramUserId?: string
+    technicianTelegramUserId?: string,
+    teamOptions?: {
+      assignmentMode: 'individual' | 'team';
+      teamSize?: number;
+      teamMembers?: string[];
+    }
   ) => {
     const inc = incidents.find(i => i.id === incidentId);
     const dev = inc
@@ -1096,7 +1101,26 @@ export default function App() {
     const cleanUser = (technicianUsername || '').trim().replace(/^@+/, '');
     const baseName = technicianName.trim() || (cleanUser ? `@${cleanUser}` : 'Kỹ thuật viên');
     const acceptedBy = baseName.includes('(Kỹ thuật DUE)') ? baseName : `${baseName} (Kỹ thuật DUE)`;
-    const acceptanceNotes = `Đã phân công cho ${acceptedBy}${cleanUser ? ` (@${cleanUser})` : ''} tiếp nhận xử lý`;
+
+    const isTeamMode = teamOptions?.assignmentMode === 'team';
+    const cleanTeamMembers = isTeamMode && Array.isArray(teamOptions?.teamMembers)
+      ? Array.from(
+          new Set(
+            teamOptions.teamMembers
+              .map(m => m.trim())
+              .filter(m => m && m.toLowerCase() !== baseName.toLowerCase())
+          )
+        ).slice(0, 20)
+      : [];
+    const effectiveTeamSize = isTeamMode
+      ? Math.min(20, Math.max(2, Number(teamOptions?.teamSize) || Math.max(2, cleanTeamMembers.length + 1)))
+      : 1;
+
+    const acceptanceNotes = isTeamMode
+      ? `Đã giao nhóm ${effectiveTeamSize} người — Trưởng nhóm: ${baseName}${cleanUser ? ` (@${cleanUser})` : ''}${
+          cleanTeamMembers.length > 0 ? ` · Thành viên: ${cleanTeamMembers.join(', ')}` : ''
+        }`
+      : `Đã phân công cho ${acceptedBy}${cleanUser ? ` (@${cleanUser})` : ''} tiếp nhận xử lý`;
 
     const assignedEvent: RepairHistoryEvent = {
       id: `evt-${Date.now()}-assigned`,
@@ -1107,18 +1131,32 @@ export default function App() {
       status: 'in_progress'
     };
 
+    const firestorePayload: Record<string, any> = {
+      status: 'in_progress',
+      acceptedBy,
+      acceptedAt: nowIso,
+      acceptanceNotes,
+      assignmentMode: isTeamMode ? 'team' : 'individual',
+      teamSize: effectiveTeamSize,
+      teamMembers: isTeamMode ? cleanTeamMembers : [],
+      leaderConfirmed: !isTeamMode,
+      repairHistory: arrayUnion(assignedEvent)
+    };
+
+    if (isTeamMode) {
+      firestorePayload.teamLeadName = baseName;
+      if (cleanUser) firestorePayload.teamLeadUsername = cleanUser;
+      if (technicianTelegramUserId) firestorePayload.teamLeadTelegramUserId = technicianTelegramUserId;
+    }
+
     try {
-      await updateDoc(doc(db, 'incidents', incidentId), {
-        status: 'in_progress',
-        acceptedBy,
-        acceptedAt: nowIso,
-        acceptanceNotes,
-        repairHistory: arrayUnion(assignedEvent)
-      });
+      await updateDoc(doc(db, 'incidents', incidentId), firestorePayload);
 
       addToast(
-        '👤 Đã Phân Công Tiếp Nhận',
-        inc
+        isTeamMode ? `👥 Đã Giao Nhóm ${effectiveTeamSize} Người` : '👤 Đã Phân Công Tiếp Nhận',
+        isTeamMode
+          ? `Đã giao cho Trưởng nhóm ${baseName} (nhóm ${effectiveTeamSize} người) — Chờ Trưởng nhóm xác nhận trên Telegram.`
+          : inc
           ? `Đã giao sự cố ${inc.deviceName} (${inc.room}) cho ${acceptedBy}.`
           : `Đã phân công sự cố cho ${acceptedBy}.`,
         'info',
@@ -1141,13 +1179,23 @@ export default function App() {
                 ...inc,
                 lectureHall: inc.lectureHall || dev?.location.lectureHall || '',
                 acceptedBy,
-                acceptedAt: nowIso
+                acceptedAt: nowIso,
+                assignmentMode: isTeamMode ? 'team' : 'individual',
+                teamSize: effectiveTeamSize,
+                teamLeadName: isTeamMode ? baseName : undefined,
+                teamLeadUsername: isTeamMode ? cleanUser || undefined : undefined,
+                teamMembers: isTeamMode ? cleanTeamMembers : [],
+                leaderConfirmed: !isTeamMode
               }
             : undefined,
           technicianName: baseName,
           technicianUsername: cleanUser || undefined,
           technicianTelegramUserId: technicianTelegramUserId || undefined,
-          assignedBy: assignedByLabel
+          assignedBy: assignedByLabel,
+          assignmentMode: isTeamMode ? 'team' : 'individual',
+          teamSize: effectiveTeamSize,
+          teamMembers: isTeamMode ? cleanTeamMembers : [],
+          leaderConfirmed: !isTeamMode
         })
       });
 

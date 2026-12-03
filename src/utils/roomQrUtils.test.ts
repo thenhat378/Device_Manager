@@ -10,6 +10,7 @@ import {
   getDepartmentZoneOptions
 } from './roomQrUtils';
 import {
+  buildIncidentTelegramHTML,
   buildRoomWebReportLink,
   getFaultConditionsForDevice,
   parseScannedQrPayload
@@ -293,3 +294,78 @@ test('getFaultConditionsForDevice returns exactly 3 essential fault conditions p
     assert.equal(group.conditions.length, 3, `Expected 3 conditions for ${name}`);
   }
 });
+
+test('buildIncidentTelegramHTML renders team size, Team Leader, confirmation state, and members for group tasks', () => {
+  const unconfirmedHtml = buildIncidentTelegramHTML(
+    {
+      id: 'INC-TEAM-1',
+      deviceName: 'Công việc phát sinh (Nhóm 4 người)',
+      room: 'Hội trường A',
+      faculty: 'Phòng Cơ sở vật chất',
+      description: 'Lắp đặt sân khấu & âm thanh hội nghị',
+      severity: 'high',
+      assignmentMode: 'team',
+      teamSize: 4,
+      teamLeadName: 'Nguyễn Văn A',
+      teamLeadUsername: 'nguyenvana',
+      teamMembers: ['Trần Văn B', 'Lê Văn C', 'Phạm Văn D'],
+      leaderConfirmed: false
+    },
+    'accepted'
+  );
+
+  assert.ok(unconfirmedHtml.includes('PHÂN CÔNG NHÓM'));
+  assert.ok(unconfirmedHtml.includes('4 người'));
+  assert.ok(unconfirmedHtml.includes('Nguyễn Văn A'));
+  assert.ok(unconfirmedHtml.includes('@nguyenvana'));
+  assert.ok(unconfirmedHtml.includes('Trần Văn B, Lê Văn C, Phạm Văn D'));
+  assert.ok(unconfirmedHtml.includes('Chờ Trưởng nhóm bấm nhận việc'));
+
+  const confirmedHtml = buildIncidentTelegramHTML(
+    {
+      id: 'INC-TEAM-1',
+      deviceName: 'Công việc phát sinh (Nhóm 6 người)',
+      room: 'Hội trường A',
+      faculty: 'Phòng Cơ sở vật chất',
+      description: 'Lắp đặt sân khấu & âm thanh hội nghị',
+      severity: 'high',
+      assignmentMode: 'team',
+      teamSize: 6,
+      teamLeadName: 'Nguyễn Văn A',
+      teamLeadUsername: 'nguyenvana',
+      teamMembers: ['Trần Văn B', 'Lê Văn C'],
+      leaderConfirmed: true
+    },
+    'accepted'
+  );
+
+  assert.ok(confirmedHtml.includes('6 người'));
+  assert.ok(confirmedHtml.includes('Trưởng nhóm đã nhận việc'));
+
+  const resolvedHtml = buildIncidentTelegramHTML(
+    {
+      id: 'INC-TEAM-1',
+      deviceName: 'Công việc phát sinh (Nhóm 6 người)',
+      room: 'Hội trường A',
+      faculty: 'Phòng Cơ sở vật chất',
+      description: 'Lắp đặt sân khấu & âm thanh hội nghị',
+      severity: 'high',
+      assignmentMode: 'team',
+      teamSize: 6,
+      teamLeadName: 'Nguyễn Văn A',
+      teamMembers: ['Trần Văn B', 'Lê Văn C'],
+      leaderConfirmed: true
+    },
+    'resolved',
+    {
+      technicianName: 'Nguyễn Văn A (Kỹ thuật DUE)',
+      resolutionNotes: 'Đã hoàn thành lắp đặt sân khấu và kiểm tra âm thanh ổn định'
+    }
+  );
+
+  assert.ok(resolvedHtml.includes('CÔNG VIỆC NHÓM ĐÃ HOÀN THÀNH'));
+  assert.ok(resolvedHtml.includes('Trưởng nhóm báo cáo'));
+  assert.ok(resolvedHtml.includes('6 người'));
+  assert.ok(resolvedHtml.includes('Đã hoàn thành lắp đặt sân khấu'));
+});
+

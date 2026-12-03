@@ -8,6 +8,7 @@ import {
   getDocs,
   setDoc,
   updateDoc,
+  arrayUnion,
   query,
   where
 } from 'firebase/firestore';
@@ -60,6 +61,7 @@ interface PendingNoteSession {
   chatId: string;
   messageId: number;
   technicianName: string;
+  isTeamLeaderReport?: boolean;
   createdAt: number;
 }
 
@@ -68,6 +70,20 @@ interface PendingAssignSession {
   chatId: string;
   messageId: number;
   assignerName: string;
+  mode?: 'single' | 'team';
+  teamSize?: number;
+  createdAt: number;
+}
+
+interface TeamDraftSession {
+  incidentId: string;
+  chatId: string;
+  messageId: number;
+  assignerName: string;
+  teamSize: number;
+  leaderIndex?: number;
+  selectedMemberIndices: number[];
+  membersSnapshot: TelegramTeamMember[];
   createdAt: number;
 }
 
@@ -157,6 +173,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
   const pendingNoteSessions = new Map<string, PendingNoteSession>();
   const pendingAssignSessions = new Map<string, PendingAssignSession>();
   const assignMenuSnapshots = new Map<string, TelegramTeamMember[]>();
+  const teamDraftSessions = new Map<string, TeamDraftSession>();
   let cachedTeamMembers: TelegramTeamMember[] = [];
 
   function normalizeTeamMembersList(rawList: unknown): TelegramTeamMember[] {
@@ -555,7 +572,8 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
 
   function getIncidentInlineKeyboard(
     incId: string,
-    eventType: 'new' | 'accepted' | 'resolved'
+    eventType: 'new' | 'accepted' | 'resolved',
+    incident?: IncidentTelegramPayload
   ): Array<Array<{ text: string; callback_data: string }>> {
     if (eventType === 'new') {
       return [
@@ -563,18 +581,148 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
           { text: '✅ Tiếp Nhận Xử Lý', callback_data: `accept:${incId}` },
           { text: '🎉 Đã Khắc Phục Xong', callback_data: `resolve:${incId}` }
         ],
-        [{ text: '👤 Phân công tiếp nhận', callback_data: `assignmenu:${incId}` }]
-      ];
-    }
-    if (eventType === 'accepted') {
-      return [
         [
-          { text: '👤 Phân công lại', callback_data: `assignmenu:${incId}` },
-          { text: '🎉 Đã Khắc Phục Xong', callback_data: `resolve:${incId}` }
+          { text: '👤 Phân công 1 người', callback_data: `assignmenu:${incId}` },
+          { text: '👥 Giao nhóm (2/4/6 người)', callback_data: `teammenu:${incId}` }
         ]
       ];
     }
+    if (eventType === 'accepted') {
+      if (incident?.assignmentMode === 'team') {
+        if (!incident.leaderConfirmed) {
+          return [
+            [{ text: '👑 Trưởng nhóm Nhận Việc', callback_data: `leadaccept:${incId}` }],
+            [{ text: '📝 Trưởng nhóm Báo Cáo Hoàn Thành', callback_data: `leadreport:${incId}` }],
+            [
+              { text: '👥 Đổi nhóm / Trưởng nhóm', callback_data: `teammenu:${incId}` },
+              { text: '👤 Chuyển cá nhân', callback_data: `assignmenu:${incId}` }
+            ]
+          ];
+        }
+        return [
+          [{ text: '📝 Trưởng nhóm Báo Cáo Hoàn Thành', callback_data: `leadreport:${incId}` }],
+          [
+            { text: '👥 Đổi nhóm / Trưởng nhóm', callback_data: `teammenu:${incId}` },
+            { text: '🎉 Đóng nhanh', callback_data: `resolve:${incId}` }
+          ]
+        ];
+      }
+      return [
+        [
+          { text: '👤 Phân công lại', callback_data: `assignmenu:${incId}` },
+          { text: '👥 Giao nhóm (2/4/6)', callback_data: `teammenu:${incId}` }
+        ],
+        [{ text: '🎉 Đã Khắc Phục Xong', callback_data: `resolve:${incId}` }]
+      ];
+    }
     return [];
+  }
+
+  async function renderTeamPickerMessage(draft: TeamDraftSession) {
+    const incident = (await getIncidentById(draft.incidentId)) || {
+      id: draft.incidentId,
+      deviceName: 'Công việc phát sinh',
+      room: 'Cơ sở DUE',
+      reporterName: 'Phòng Cơ sở vật chất',
+      severity: 'medium'
+    };
+
+    const locationDisplay = escapeTelegramHTML(
+      formatRoomLocation(incident.room, incident.lectureHall, incident.faculty)
+    );
+    const deviceDisplay = escapeTelegramHTML(incident.deviceName || 'Công việc phát sinh');
+    const members = draft.membersSnapshot;
+
+    const sizeRow: Array<{ text: string; callback_data: string }> = [2, 4, 6, 8].map(sz => ({
+      text: draft.teamSize === sz ? `✅ ${sz} người` : `${sz} người`,
+      callback_data: `teamsize:${draft.incidentId}:${sz}`
+    }));
+
+    const rows: Array<Array<{ text: string; callback_data: string }>> = [sizeRow];
+    let bodyText =
+      `👥 <b>PHÂN CÔNG CÔNG VIỆC THEO NHÓM</b>\n\n` +
+      `🔧 <b>Công việc / Thiết bị:</b> ${deviceDisplay}\n` +
+      `📍 <b>Vị trí:</b> ${locationDisplay}\n` +
+      `🔢 <b>Quy mô nhóm:</b> <b>${draft.teamSize} người</b> (1 Trưởng nhóm + ${Math.max(1, draft.teamSize - 1)} thành viên)\n`;
+
+    if (draft.leaderIndex === undefined || !members[draft.leaderIndex]) {
+      bodyText +=
+        members.length > 0
+          ? `\n👇 <b>Bước 1:</b> Chọn số người ở trên và chọn <b>1 TRƯỞNG NHÓM</b> chịu trách nhiệm nhận việc &amp; báo cáo:`
+          : `\nℹ️ <i>Chưa có thành viên đăng ký (/dangky). Bấm nút nhập tay bên dưới để giao nhóm ngay:</i>`;
+
+      for (let i = 0; i < members.length; i += 2) {
+        const row: Array<{ text: string; callback_data: string }> = [];
+        const m1 = members[i];
+        row.push({
+          text: `👑 ${m1.name}${m1.username ? ` (@${m1.username})` : ''}`.slice(0, 60),
+          callback_data: `teamlead:${draft.incidentId}:${i}`
+        });
+        if (members[i + 1]) {
+          const m2 = members[i + 1];
+          row.push({
+            text: `👑 ${m2.name}${m2.username ? ` (@${m2.username})` : ''}`.slice(0, 60),
+            callback_data: `teamlead:${draft.incidentId}:${i + 1}`
+          });
+        }
+        rows.push(row);
+      }
+
+      rows.push([
+        { text: '✏️ Nhập Trưởng nhóm & thành viên bằng tin nhắn', callback_data: `teamcustom:${draft.incidentId}` }
+      ]);
+      rows.push([{ text: '⬅️ Quay lại thẻ sự cố', callback_data: `assignback:${draft.incidentId}` }]);
+    } else {
+      const leader = members[draft.leaderIndex];
+      const selectedMembers = draft.selectedMemberIndices
+        .filter(idx => idx !== draft.leaderIndex && members[idx])
+        .map(idx => members[idx].name);
+
+      bodyText +=
+        `👑 <b>Trưởng nhóm:</b> ${formatTelegramMentionHTML(leader.name, leader.username, leader.telegramUserId)}\n` +
+        `🤝 <b>Thành viên phối hợp (${selectedMembers.length}/${Math.max(1, draft.teamSize - 1)}):</b> ${
+          selectedMembers.length > 0 ? escapeTelegramHTML(selectedMembers.join(', ')) : '<i>Chưa chọn (có thể giao ngay để Trưởng nhóm tự điều phối)</i>'
+        }\n\n` +
+        `👇 <b>Bước 2:</b> Bấm chọn thêm thành viên phối hợp (tùy chọn) rồi bấm <b>Xác Nhận Giao Nhóm</b>:`;
+
+      const otherIndices = members.map((_, idx) => idx).filter(idx => idx !== draft.leaderIndex);
+      for (let i = 0; i < otherIndices.length; i += 2) {
+        const row: Array<{ text: string; callback_data: string }> = [];
+        const idx1 = otherIndices[i];
+        const m1 = members[idx1];
+        const checked1 = draft.selectedMemberIndices.includes(idx1);
+        row.push({
+          text: `${checked1 ? '☑️' : '⬜'} ${m1.name}`.slice(0, 56),
+          callback_data: `teammem:${draft.incidentId}:${idx1}`
+        });
+        if (otherIndices[i + 1] !== undefined) {
+          const idx2 = otherIndices[i + 1];
+          const m2 = members[idx2];
+          const checked2 = draft.selectedMemberIndices.includes(idx2);
+          row.push({
+            text: `${checked2 ? '☑️' : '⬜'} ${m2.name}`.slice(0, 56),
+            callback_data: `teammem:${draft.incidentId}:${idx2}`
+          });
+        }
+        rows.push(row);
+      }
+
+      rows.push([
+        { text: `✅ Xác Nhận Giao Nhóm (${draft.teamSize} người)`, callback_data: `teamconfirm:${draft.incidentId}` }
+      ]);
+      rows.push([
+        { text: '🔄 Đổi Trưởng nhóm', callback_data: `teamleadreset:${draft.incidentId}` },
+        { text: '⬅️ Quay lại', callback_data: `assignback:${draft.incidentId}` }
+      ]);
+    }
+
+    await telegramApi('editMessageText', {
+      chat_id: draft.chatId,
+      message_id: draft.messageId,
+      parse_mode: 'HTML',
+      text: bodyText,
+      reply_markup: { inline_keyboard: rows }
+    });
   }
 
   async function sendIncidentCard(params: {
@@ -614,7 +762,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
           : mergedIncident.resolvedAt || new Date()
     });
 
-    const inlineKeyboard = getIncidentInlineKeyboard(incId, eventType);
+    const inlineKeyboard = getIncidentInlineKeyboard(incId, eventType, mergedIncident);
 
     const replyMarkup =
       inlineKeyboard.length > 0 ? { inline_keyboard: inlineKeyboard } : { inline_keyboard: [] };
@@ -692,6 +840,10 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
     chatId?: string;
     messageId?: number;
     source: 'telegram' | 'web';
+    assignmentMode?: 'individual' | 'team';
+    teamSize?: number;
+    teamMembers?: string[];
+    leaderConfirmed?: boolean;
   }) {
     const {
       incidentId,
@@ -709,6 +861,21 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       ? cleanAssigneeName
       : `${cleanAssigneeName} (Kỹ thuật DUE)`;
 
+    const isTeamMode = params.assignmentMode === 'team';
+    const cleanTeamMembers = Array.isArray(params.teamMembers)
+      ? Array.from(
+          new Set(
+            params.teamMembers
+              .map(m => sanitizePlainText(m, 80))
+              .filter(m => m && m.toLowerCase() !== cleanAssigneeName.toLowerCase())
+          )
+        ).slice(0, 20)
+      : [];
+    const effectiveTeamSize = isTeamMode
+      ? Math.min(20, Math.max(2, Number(params.teamSize) || Math.max(2, cleanTeamMembers.length + 1)))
+      : 1;
+    const isLeaderConfirmed = isTeamMode ? Boolean(params.leaderConfirmed) : true;
+
     let incident = params.incident || (await getIncidentById(incidentId));
     if (!incident) {
       incident = {
@@ -724,17 +891,48 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
     const targetChatId = resolveChatId(params.chatId || incident.telegramChatId || cached?.telegramChatId);
     const targetMsgId = params.messageId || incident.telegramMessageId || cached?.telegramMessageId;
 
-    const acceptanceNotes =
-      source === 'telegram'
-        ? `Được ${assignerName} phân công qua Telegram @${botUsername}${cleanUsername ? ` (@${cleanUsername})` : ''}`
-        : `Được ${assignerName} phân công trên Web${cleanUsername ? ` (@${cleanUsername})` : ''}`;
+    const acceptanceNotes = isTeamMode
+      ? `Được ${assignerName} giao nhóm ${effectiveTeamSize} người qua ${
+          source === 'telegram' ? `Telegram @${botUsername}` : 'Web'
+        } — Trưởng nhóm: ${cleanAssigneeName}${cleanUsername ? ` (@${cleanUsername})` : ''}${
+          cleanTeamMembers.length > 0 ? ` · Thành viên: ${cleanTeamMembers.join(', ')}` : ''
+        }`
+      : source === 'telegram'
+      ? `Được ${assignerName} phân công qua Telegram @${botUsername}${cleanUsername ? ` (@${cleanUsername})` : ''}`
+      : `Được ${assignerName} phân công trên Web${cleanUsername ? ` (@${cleanUsername})` : ''}`;
 
-    await persistIncidentUpdate(incidentId, {
+    const firestoreUpdates: Record<string, any> = {
       status: 'in_progress',
       acceptedBy: technicianDisplay,
       acceptedAt: nowIso,
-      acceptanceNotes
-    });
+      acceptanceNotes,
+      assignmentMode: isTeamMode ? 'team' : 'individual',
+      teamSize: effectiveTeamSize,
+      teamMembers: isTeamMode ? cleanTeamMembers : [],
+      leaderConfirmed: isLeaderConfirmed,
+      repairHistory: arrayUnion({
+        id: `hist-${Date.now()}`,
+        timestamp: nowIso,
+        action: isTeamMode
+          ? `Giao nhóm ${effectiveTeamSize} người (Trưởng nhóm: ${cleanAssigneeName})`
+          : `Phân công kỹ thuật viên: ${cleanAssigneeName}`,
+        actor: assignerName,
+        notes: isTeamMode
+          ? cleanTeamMembers.length > 0
+            ? `Thành viên phối hợp: ${cleanTeamMembers.join(', ')}`
+            : 'Chờ Trưởng nhóm bấm xác nhận nhận việc trên Telegram'
+          : acceptanceNotes
+      })
+    };
+
+    if (isTeamMode) {
+      firestoreUpdates.teamLeadName = cleanAssigneeName;
+      if (cleanUsername) firestoreUpdates.teamLeadUsername = cleanUsername;
+      if (assigneeTelegramUserId) firestoreUpdates.teamLeadTelegramUserId = assigneeTelegramUserId;
+      if (isLeaderConfirmed) firestoreUpdates.leaderConfirmedAt = nowIso;
+    }
+
+    await persistIncidentUpdate(incidentId, firestoreUpdates);
 
     const updatedIncident: IncidentTelegramPayload & { id: string; telegramMessageId?: number; telegramChatId?: string } = {
       ...cached,
@@ -742,6 +940,14 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       id: incidentId,
       acceptedBy: technicianDisplay,
       acceptedAt: nowIso,
+      assignmentMode: isTeamMode ? 'team' : 'individual',
+      teamSize: effectiveTeamSize,
+      teamLeadName: isTeamMode ? cleanAssigneeName : undefined,
+      teamLeadUsername: isTeamMode ? cleanUsername || undefined : undefined,
+      teamLeadTelegramUserId: isTeamMode ? assigneeTelegramUserId || undefined : undefined,
+      teamMembers: isTeamMode ? cleanTeamMembers : [],
+      leaderConfirmed: isLeaderConfirmed,
+      leaderConfirmedAt: isTeamMode && isLeaderConfirmed ? nowIso : undefined,
       telegramMessageId: targetMsgId,
       telegramChatId: targetChatId || incident.telegramChatId
     };
@@ -776,14 +982,25 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
     );
     const sevBadge = formatSeverityBadge(updatedIncident.severity);
 
-    const pingText =
-      `📣 <b>PHÂN CÔNG XỬ LÝ SỰ CỐ</b>\n` +
-      `👤 <b>Kỹ thuật viên được giao:</b> ${mentionHTML}\n` +
-      `💻 <b>Thiết bị:</b> ${deviceDisplay}${updatedIncident.deviceSn && updatedIncident.deviceSn !== 'N/A' ? ` (SN: <code>${escapeTelegramHTML(updatedIncident.deviceSn)}</code>)` : ''}\n` +
-      `📍 <b>Vị trí:</b> ${locationDisplay}\n` +
-      `⚠️ <b>Mức độ:</b> ${sevBadge}\n` +
-      `👨‍💼 <b>Người phân công:</b> ${escapeTelegramHTML(assignerName)}\n` +
-      `👉 Vui lòng kiểm tra và bấm <b>[🎉 Đã Khắc Phục Xong]</b> trên thẻ sự cố sau khi hoàn tất!`;
+    const pingText = isTeamMode
+      ? `📣 <b>PHÂN CÔNG CÔNG VIỆC THEO NHÓM (${effectiveTeamSize} NGƯỜI)</b>\n` +
+        `👑 <b>Trưởng nhóm nhận việc:</b> ${mentionHTML}\n` +
+        `👥 <b>Quy mô nhóm:</b> ${effectiveTeamSize} người` +
+        (cleanTeamMembers.length > 0
+          ? `\n🤝 <b>Thành viên phối hợp:</b> ${escapeTelegramHTML(cleanTeamMembers.join(', '))}`
+          : '') +
+        `\n🔧 <b>Công việc / Thiết bị:</b> ${deviceDisplay}${updatedIncident.deviceSn && updatedIncident.deviceSn !== 'N/A' && updatedIncident.deviceSn !== 'PHÁT SINH' ? ` (SN: <code>${escapeTelegramHTML(updatedIncident.deviceSn)}</code>)` : ''}\n` +
+        `📍 <b>Vị trí:</b> ${locationDisplay}\n` +
+        `⚠️ <b>Mức độ:</b> ${sevBadge}\n` +
+        `👨‍💼 <b>Người giao việc:</b> ${escapeTelegramHTML(assignerName)}\n` +
+        `👉 Mời Trưởng nhóm bấm <b>[👑 Trưởng nhóm Nhận Việc]</b> trên thẻ để xác nhận triển khai, và sau khi hoàn tất bấm <b>[📝 Trưởng nhóm Báo Cáo Hoàn Thành]</b> (hỗ trợ gửi văn bản hoặc ảnh nghiệm thu)!`
+      : `📣 <b>PHÂN CÔNG XỬ LÝ SỰ CỐ</b>\n` +
+        `👤 <b>Kỹ thuật viên được giao:</b> ${mentionHTML}\n` +
+        `💻 <b>Thiết bị:</b> ${deviceDisplay}${updatedIncident.deviceSn && updatedIncident.deviceSn !== 'N/A' ? ` (SN: <code>${escapeTelegramHTML(updatedIncident.deviceSn)}</code>)` : ''}\n` +
+        `📍 <b>Vị trí:</b> ${locationDisplay}\n` +
+        `⚠️ <b>Mức độ:</b> ${sevBadge}\n` +
+        `👨‍💼 <b>Người phân công:</b> ${escapeTelegramHTML(assignerName)}\n` +
+        `👉 Vui lòng kiểm tra và bấm <b>[🎉 Đã Khắc Phục Xong]</b> trên thẻ sự cố sau khi hoàn tất!`;
 
     await telegramApi('sendMessage', {
       chat_id: targetChatId,
@@ -796,7 +1013,9 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       ok: true,
       sentToChatId: targetChatId,
       messageId: replyToMsgId,
-      assignedTo: technicianDisplay
+      assignedTo: technicianDisplay,
+      assignmentMode: isTeamMode ? 'team' : 'individual',
+      teamSize: effectiveTeamSize
     };
   }
 
@@ -928,8 +1147,12 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
           `2️⃣ Hoặc nhắn nhanh theo cú pháp:\n` +
           `<code>/baohong [Phòng/Đơn vị] - [Thiết bị] - [Tình trạng] - [Mô tả (tùy chọn)]</code>\n` +
           `<i>Ví dụ: /baohong Phòng Đào tạo - Máy in - Đổ mực</i>\n\n` +
+          `👥 <b>Giao công việc phát sinh theo nhóm (2/4/6 người):</b>\n` +
+          `<code>/giaoviec [Vị trí] - [Nội dung công việc] - [Số người (2/4/6)]</code>\n` +
+          `<i>Ví dụ: /giaoviec Hội trường A - Lắp đặt sân khấu &amp; âm thanh - 4</i>\n` +
+          `Sau đó bấm <b>[👥 Giao nhóm]</b> để chỉ định <b>1 Trưởng nhóm</b> nhận việc &amp; báo cáo hoàn thành ngay trên bot.\n\n` +
           `👨‍🔧 <b>Kỹ thuật viên đăng ký nhận phân công:</b>\n` +
-          `Nhắn <code>/dangky</code> trong nhóm để tự thêm tên &amp; @username vào nút <b>[👤 Phân công tiếp nhận]</b>.\n\n` +
+          `Nhắn <code>/dangky</code> trong nhóm để tự thêm tên &amp; @username vào nút phân công.\n\n` +
           `🔑 <b>Chat ID của cuộc trò chuyện này:</b> <code>${escapeTelegramHTML(chatId)}</code>`
       });
       return;
@@ -1052,7 +1275,7 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         text: acceptedHTML,
         parse_mode: 'HTML',
         reply_markup: {
-          inline_keyboard: getIncidentInlineKeyboard(incidentId, 'accepted')
+          inline_keyboard: getIncidentInlineKeyboard(incidentId, 'accepted', updatedIncident)
         }
       });
 
@@ -1244,11 +1467,346 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         text: restoredHTML,
         parse_mode: 'HTML',
         reply_markup: {
-          inline_keyboard: getIncidentInlineKeyboard(incidentId, eventType)
+          inline_keyboard: getIncidentInlineKeyboard(incidentId, eventType, incident)
         }
       });
 
       await telegramApi('answerCallbackQuery', { callback_query_id: callbackId });
+      return;
+    }
+
+    // 1f. Manager clicked [👥 Giao nhóm (2/4/6 người)]
+    if (data.startsWith('teammenu:')) {
+      const incidentId = data.slice('teammenu:'.length).trim();
+      await loadConfigFromFirestore();
+      const members = [...cachedTeamMembers];
+      const existingIncident = await getIncidentById(incidentId);
+      const initialSize =
+        existingIncident?.teamSize && existingIncident.teamSize >= 2
+          ? existingIncident.teamSize
+          : 4;
+
+      const draft: TeamDraftSession = {
+        incidentId,
+        chatId,
+        messageId,
+        assignerName: getTelegramUserDisplayName(callbackQuery.from),
+        teamSize: initialSize,
+        selectedMemberIndices: [],
+        membersSnapshot: members,
+        createdAt: Date.now()
+      };
+      teamDraftSessions.set(`${chatId}:${incidentId}`, draft);
+      await renderTeamPickerMessage(draft);
+
+      await telegramApi('answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: 'Chọn quy mô nhóm (2/4/6 người) và 1 Trưởng nhóm'
+      });
+      return;
+    }
+
+    // 1g. Manager changed team size [2/4/6/8 người]
+    if (data.startsWith('teamsize:')) {
+      const rest = data.slice('teamsize:'.length);
+      const lastColon = rest.lastIndexOf(':');
+      const incidentId = lastColon !== -1 ? rest.slice(0, lastColon).trim() : '';
+      const sz = lastColon !== -1 ? Number(rest.slice(lastColon + 1)) : 4;
+      const draftKey = `${chatId}:${incidentId}`;
+      const draft = teamDraftSessions.get(draftKey);
+      if (!draft) {
+        await telegramApi('answerCallbackQuery', {
+          callback_query_id: callbackId,
+          text: 'Phiên chọn nhóm đã hết hạn, vui lòng bấm [👥 Giao nhóm] lại.'
+        });
+        return;
+      }
+      draft.teamSize = Math.min(20, Math.max(2, sz || 4));
+      draft.createdAt = Date.now();
+      teamDraftSessions.set(draftKey, draft);
+      await renderTeamPickerMessage(draft);
+      await telegramApi('answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: `Đã chọn nhóm ${draft.teamSize} người`
+      });
+      return;
+    }
+
+    // 1h. Manager selected 1 Team Leader [👑 Tên]
+    if (data.startsWith('teamlead:')) {
+      const rest = data.slice('teamlead:'.length);
+      const lastColon = rest.lastIndexOf(':');
+      const incidentId = lastColon !== -1 ? rest.slice(0, lastColon).trim() : '';
+      const idx = lastColon !== -1 ? Number(rest.slice(lastColon + 1)) : -1;
+      const draftKey = `${chatId}:${incidentId}`;
+      const draft = teamDraftSessions.get(draftKey);
+      if (!draft || idx < 0 || idx >= draft.membersSnapshot.length) {
+        await telegramApi('answerCallbackQuery', {
+          callback_query_id: callbackId,
+          text: 'Phiên chọn nhóm đã hết hạn, vui lòng bấm [👥 Giao nhóm] lại.'
+        });
+        return;
+      }
+      draft.leaderIndex = idx;
+      draft.selectedMemberIndices = draft.selectedMemberIndices.filter(i => i !== idx);
+      draft.createdAt = Date.now();
+      teamDraftSessions.set(draftKey, draft);
+      await renderTeamPickerMessage(draft);
+      await telegramApi('answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: `👑 Trưởng nhóm: ${draft.membersSnapshot[idx].name}`
+      });
+      return;
+    }
+
+    // 1i. Manager clicked [🔄 Đổi Trưởng nhóm]
+    if (data.startsWith('teamleadreset:')) {
+      const incidentId = data.slice('teamleadreset:'.length).trim();
+      const draftKey = `${chatId}:${incidentId}`;
+      const draft = teamDraftSessions.get(draftKey);
+      if (!draft) {
+        await telegramApi('answerCallbackQuery', {
+          callback_query_id: callbackId,
+          text: 'Phiên chọn nhóm đã hết hạn, vui lòng mở lại.'
+        });
+        return;
+      }
+      draft.leaderIndex = undefined;
+      draft.selectedMemberIndices = [];
+      draft.createdAt = Date.now();
+      teamDraftSessions.set(draftKey, draft);
+      await renderTeamPickerMessage(draft);
+      await telegramApi('answerCallbackQuery', { callback_query_id: callbackId });
+      return;
+    }
+
+    // 1j. Manager toggled a supporting team member [⬜/☑️ Tên]
+    if (data.startsWith('teammem:')) {
+      const rest = data.slice('teammem:'.length);
+      const lastColon = rest.lastIndexOf(':');
+      const incidentId = lastColon !== -1 ? rest.slice(0, lastColon).trim() : '';
+      const idx = lastColon !== -1 ? Number(rest.slice(lastColon + 1)) : -1;
+      const draftKey = `${chatId}:${incidentId}`;
+      const draft = teamDraftSessions.get(draftKey);
+      if (!draft || idx < 0 || idx >= draft.membersSnapshot.length) {
+        await telegramApi('answerCallbackQuery', {
+          callback_query_id: callbackId,
+          text: 'Phiên chọn nhóm đã hết hạn, vui lòng mở lại.'
+        });
+        return;
+      }
+      if (draft.selectedMemberIndices.includes(idx)) {
+        draft.selectedMemberIndices = draft.selectedMemberIndices.filter(i => i !== idx);
+      } else {
+        draft.selectedMemberIndices = [...draft.selectedMemberIndices, idx];
+      }
+      draft.createdAt = Date.now();
+      teamDraftSessions.set(draftKey, draft);
+      await renderTeamPickerMessage(draft);
+      await telegramApi('answerCallbackQuery', { callback_query_id: callbackId });
+      return;
+    }
+
+    // 1k. Manager confirmed team assignment [✅ Xác Nhận Giao Nhóm]
+    if (data.startsWith('teamconfirm:')) {
+      const incidentId = data.slice('teamconfirm:'.length).trim();
+      const draftKey = `${chatId}:${incidentId}`;
+      const draft = teamDraftSessions.get(draftKey);
+      if (!draft || draft.leaderIndex === undefined || !draft.membersSnapshot[draft.leaderIndex]) {
+        await telegramApi('answerCallbackQuery', {
+          callback_query_id: callbackId,
+          text: 'Vui lòng chọn 1 Trưởng nhóm trước khi xác nhận.'
+        });
+        return;
+      }
+      const leader = draft.membersSnapshot[draft.leaderIndex];
+      const memberNames = draft.selectedMemberIndices
+        .filter(i => i !== draft.leaderIndex && draft.membersSnapshot[i])
+        .map(i => draft.membersSnapshot[i].name);
+
+      await assignIncidentAndNotify({
+        incidentId,
+        assigneeName: leader.name,
+        assigneeUsername: leader.username,
+        assigneeTelegramUserId: leader.telegramUserId,
+        assignerName: draft.assignerName,
+        chatId,
+        messageId,
+        source: 'telegram',
+        assignmentMode: 'team',
+        teamSize: Math.max(draft.teamSize, memberNames.length + 1),
+        teamMembers: memberNames,
+        leaderConfirmed: false
+      });
+
+      teamDraftSessions.delete(draftKey);
+      await telegramApi('answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: `✅ Đã giao nhóm ${draft.teamSize} người cho Trưởng nhóm ${leader.name}!`
+      });
+      return;
+    }
+
+    // 1l. Manager wants to type Team Leader + Members manually
+    if (data.startsWith('teamcustom:')) {
+      const incidentId = data.slice('teamcustom:'.length).trim();
+      const draft = teamDraftSessions.get(`${chatId}:${incidentId}`);
+      const teamSize = draft?.teamSize || 4;
+      const assignerName = getTelegramUserDisplayName(callbackQuery.from);
+
+      pendingAssignSessions.set(`${chatId}:${userId}`, {
+        incidentId,
+        chatId,
+        messageId,
+        assignerName,
+        mode: 'team',
+        teamSize,
+        createdAt: Date.now()
+      });
+
+      await telegramApi('answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: 'Hãy gửi tin nhắn tên Trưởng nhóm và thành viên!'
+      });
+
+      await telegramApi('sendMessage', {
+        chat_id: chatId,
+        reply_to_message_id: messageId,
+        parse_mode: 'HTML',
+        text:
+          `👥 <b>Nhập Trưởng nhóm &amp; Thành viên (Nhóm ${teamSize} người)</b>\n` +
+          `Cú pháp: <code>Tên Trưởng nhóm @username - Thành viên 1, Thành viên 2, ...</code>\n` +
+          `<i>Ví dụ: Nguyễn Văn A @vana - Trần Văn B, Lê Văn C, Phạm Văn D</i>\n` +
+          `<i>(Hoặc chỉ cần nhập tên Trưởng nhóm @username nếu để Trưởng nhóm tự chọn người)</i>`
+      });
+      return;
+    }
+
+    // 1m. Team Leader clicked [👑 Trưởng nhóm Nhận Việc]
+    if (data.startsWith('leadaccept:')) {
+      const incidentId = data.slice('leadaccept:'.length).trim();
+      const actorDisplay = getTelegramUserDisplayName(callbackQuery.from);
+      const actorPlainName =
+        [callbackQuery.from?.first_name, callbackQuery.from?.last_name].filter(Boolean).join(' ').trim() ||
+        (callbackQuery.from?.username ? `@${callbackQuery.from.username}` : actorDisplay);
+      const actorUsername = normalizeTelegramUsername(callbackQuery.from?.username);
+      const actorTgId = callbackQuery.from?.id ? String(callbackQuery.from.id) : undefined;
+      const nowIso = new Date().toISOString();
+
+      const incident = (await getIncidentById(incidentId)) || {
+        id: incidentId,
+        deviceName: 'Công việc phát sinh',
+        room: 'Cơ sở DUE',
+        reporterName: 'Phòng Cơ sở vật chất',
+        severity: 'medium'
+      };
+
+      const teamSize = Math.max(2, Number(incident.teamSize) || 2);
+      const leadName = incident.teamLeadName || actorPlainName;
+      const leadUsername = incident.teamLeadUsername || actorUsername || undefined;
+      const leadTgId = incident.teamLeadTelegramUserId || actorTgId;
+
+      await persistIncidentUpdate(incidentId, {
+        status: 'in_progress',
+        assignmentMode: 'team',
+        teamSize,
+        teamLeadName: leadName,
+        ...(leadUsername ? { teamLeadUsername: leadUsername } : {}),
+        ...(leadTgId ? { teamLeadTelegramUserId: leadTgId } : {}),
+        leaderConfirmed: true,
+        leaderConfirmedAt: nowIso,
+        acceptedBy: incident.acceptedBy || actorDisplay,
+        acceptedAt: incident.acceptedAt || nowIso,
+        repairHistory: arrayUnion({
+          id: `hist-${Date.now()}`,
+          timestamp: nowIso,
+          action: `Trưởng nhóm xác nhận nhận việc (Nhóm ${teamSize} người)`,
+          actor: actorDisplay,
+          notes: `Trưởng nhóm đã nhận việc trên Telegram và bắt đầu triển khai cùng nhóm`
+        })
+      });
+
+      const updatedIncident: IncidentTelegramPayload & { id: string; telegramMessageId?: number; telegramChatId?: string } = {
+        ...incident,
+        id: incidentId,
+        assignmentMode: 'team',
+        teamSize,
+        teamLeadName: leadName,
+        teamLeadUsername: leadUsername,
+        teamLeadTelegramUserId: leadTgId,
+        leaderConfirmed: true,
+        leaderConfirmedAt: nowIso,
+        acceptedBy: incident.acceptedBy || actorDisplay,
+        acceptedAt: incident.acceptedAt || nowIso,
+        telegramMessageId: messageId,
+        telegramChatId: chatId
+      };
+      rememberIncident(incidentId, updatedIncident);
+
+      const acceptedHTML = buildIncidentTelegramHTML(updatedIncident, 'accepted', {
+        technicianName: updatedIncident.acceptedBy || actorDisplay,
+        timestamp: nowIso
+      });
+
+      await telegramApi('editMessageText', {
+        chat_id: chatId,
+        message_id: messageId,
+        text: acceptedHTML,
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: getIncidentInlineKeyboard(incidentId, 'accepted', updatedIncident)
+        }
+      });
+
+      await telegramApi('answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: `👑 Trưởng nhóm đã xác nhận nhận việc cho nhóm ${teamSize} người!`
+      });
+
+      await telegramApi('sendMessage', {
+        chat_id: chatId,
+        reply_to_message_id: messageId,
+        parse_mode: 'HTML',
+        text:
+          `✅ <b>TRƯỞNG NHÓM ĐÃ XÁC NHẬN NHẬN VIỆC!</b>\n` +
+          `👑 <b>Người xác nhận:</b> ${formatTelegramMentionHTML(actorPlainName, actorUsername, actorTgId)}\n` +
+          `👥 <b>Nhóm thực hiện:</b> ${teamSize} người` +
+          (updatedIncident.teamMembers && updatedIncident.teamMembers.length > 0
+            ? ` (${escapeTelegramHTML(updatedIncident.teamMembers.join(', '))})`
+            : '') +
+          `\n👉 Sau khi nhóm hoàn thành công việc, Trưởng nhóm bấm nút <b>[📝 Trưởng nhóm Báo Cáo Hoàn Thành]</b> ngay trên thẻ công việc (có thể gửi kèm ảnh nghiệm thu).`
+      });
+      return;
+    }
+
+    // 1n. Team Leader clicked [📝 Trưởng nhóm Báo Cáo Hoàn Thành]
+    if (data.startsWith('leadreport:')) {
+      const incidentId = data.slice('leadreport:'.length).trim();
+      const technicianName = getTelegramUserDisplayName(callbackQuery.from);
+      pendingNoteSessions.set(`${chatId}:${userId}`, {
+        incidentId,
+        chatId,
+        messageId,
+        technicianName,
+        isTeamLeaderReport: true,
+        createdAt: Date.now()
+      });
+
+      await telegramApi('answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: 'Hãy gửi báo cáo hoàn thành (văn bản hoặc ảnh kèm chú thích)!'
+      });
+
+      await telegramApi('sendMessage', {
+        chat_id: chatId,
+        reply_to_message_id: messageId,
+        parse_mode: 'HTML',
+        text:
+          `📝 <b>TRƯỞNG NHÓM BÁO CÁO HOÀN THÀNH CÔNG VIỆC</b>\n` +
+          `Hãy gửi tin nhắn báo cáo kết quả thực hiện của nhóm (có thể gửi <b>văn bản</b> hoặc <b>ảnh nghiệm thu kèm chú thích</b>).\n` +
+          `<i>Ví dụ: Đã hoàn thành lắp đặt âm thanh &amp; sân khấu Hội trường A, nhóm 4 người (A, B, C, D), đã bàn giao vận hành ổn định.</i>\n\n` +
+          `✅ Tin nhắn tiếp theo của bạn sẽ tự động đóng công việc sang trạng thái <b>🟢 ĐÃ HOÀN THÀNH</b> và đồng bộ về Hệ thống Quản lý Thiết bị DUE.`
+      });
       return;
     }
 
@@ -1619,6 +2177,14 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
     for (const [k, s] of pendingAssignSessions.entries()) {
       if (now - s.createdAt > 15 * 60 * 1000) pendingAssignSessions.delete(k);
     }
+    for (const [k, s] of teamDraftSessions.entries()) {
+      if (now - s.createdAt > 15 * 60 * 1000) teamDraftSessions.delete(k);
+    }
+
+    // If this is a photo-only/photo-caption message, only process when user has an active completion report session
+    if (msg.hasPhotoAttachment && !pendingNoteSessions.has(sessionKey)) {
+      return;
+    }
 
     // Command: /start [payload]
     if (text.startsWith('/start')) {
@@ -1660,15 +2226,129 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         parse_mode: 'HTML',
         text:
           `✅ Đã thêm ${formatTelegramMentionHTML(member.name, member.username, member.telegramUserId)} vào danh sách <b>Thành viên nhóm cho nút Phân công tiếp nhận</b>!\n` +
-          `Từ giờ khi có sự cố mới, tổ trưởng có thể bấm chọn tên bạn ngay trên nút <b>[👤 Phân công tiếp nhận]</b> và trên Web.`
+          `Từ giờ khi có sự cố mới hoặc công việc nhóm, quản trị viên có thể chọn tên bạn làm kỹ thuật viên hoặc Trưởng nhóm ngay trên Telegram &amp; Web.`
       });
       return;
     }
 
-    // Pending custom technician assignment
+    // Command: /giaoviec [Vị trí] - [Nội dung công việc] - [Số người (tùy chọn)]
+    if (text.toLowerCase().startsWith('/giaoviec')) {
+      const content = text.replace(/^\/giaoviec(@\S+)?/i, '').trim();
+      const parts = content.split(/[-|]/).map(s => s.trim()).filter(Boolean);
+      if (parts.length < 2) {
+        await telegramApi('sendMessage', {
+          chat_id: chatId,
+          parse_mode: 'HTML',
+          text:
+            `👥 <b>CÚ PHÁP TẠO &amp; GIAO CÔNG VIỆC PHÁT SINH THEO NHÓM:</b>\n\n` +
+            `<code>/giaoviec [Vị trí] - [Nội dung công việc] - [Số người (2/4/6)]</code>\n\n` +
+            `<i>Ví dụ 1:</i> <code>/giaoviec Hội trường A - Lắp đặt sân khấu &amp; âm thanh - 6</code>\n` +
+            `<i>Ví dụ 2:</i> <code>/giaoviec Khu Giảng đường B - Di dời 10 bộ máy tính phòng máy - 4</code>\n\n` +
+            `Sau khi tạo thẻ công việc, hãy bấm nút <b>[👥 Giao nhóm (2/4/6 người)]</b> để chỉ định <b>1 Trưởng nhóm</b> nhận việc và báo cáo hoàn thành.`
+        });
+        return;
+      }
+
+      const locationPart = parts[0];
+      let parsedTeamSize = 4;
+      let taskParts = parts.slice(1);
+      const lastPart = taskParts[taskParts.length - 1];
+      const sizeMatch = lastPart?.match(/^(\d{1,2})\s*(người|nguoi|tv|nhóm|nhom)?$/i);
+      if (sizeMatch && taskParts.length >= 2) {
+        parsedTeamSize = Math.min(20, Math.max(2, Number(sizeMatch[1]) || 4));
+        taskParts = taskParts.slice(0, -1);
+      }
+      const taskContent = taskParts.join(' - ').trim() || 'Công việc phát sinh theo nhóm';
+      const nowIso = new Date().toISOString();
+      const creatorName = getTelegramReporterName(msg.from);
+      const db = getFirestoreDb();
+      let createdIncidentId = `TASK-${Date.now().toString().slice(-6)}`;
+
+      const newTaskDoc: Record<string, any> = {
+        deviceId: 'adhoc-team-task',
+        deviceSn: 'PHÁT SINH',
+        deviceName: `Công việc phát sinh (Nhóm ${parsedTeamSize} người)`,
+        reporterName: creatorName,
+        faculty: 'Phòng Cơ sở vật chất',
+        lectureHall: '',
+        room: locationPart,
+        roomType: detectRoomLocationKind({ room: locationPart }),
+        severity: 'high',
+        status: 'open',
+        faultCondition: `Công việc phát sinh — Cần nhóm ${parsedTeamSize} người`,
+        description: taskContent,
+        reportedAt: nowIso,
+        assignmentMode: 'team',
+        teamSize: parsedTeamSize,
+        leaderConfirmed: false,
+        telegramBot: `@${botUsername}`,
+        telegramSent: true
+      };
+
+      if (db) {
+        try {
+          const docRef = await addDoc(collection(db, 'incidents'), newTaskDoc);
+          createdIncidentId = docRef.id;
+        } catch (err) {
+          console.error('[Telegram] Failed creating ad-hoc team task in Firestore:', err);
+        }
+      }
+
+      const targetTechChatId = resolveChatId() || chatId;
+      await sendIncidentCard({
+        incident: {
+          ...newTaskDoc,
+          id: createdIncidentId
+        },
+        eventType: 'new',
+        chatId: targetTechChatId
+      });
+
+      if (String(targetTechChatId) !== String(chatId)) {
+        await telegramApi('sendMessage', {
+          chat_id: chatId,
+          parse_mode: 'HTML',
+          text:
+            `✅ Đã tạo công việc phát sinh <b>nhóm ${parsedTeamSize} người</b> tại <b>${escapeTelegramHTML(locationPart)}</b> và gửi tới nhóm kỹ thuật!\n` +
+            `👉 Vào nhóm bấm <b>[👥 Giao nhóm (2/4/6 người)]</b> để chỉ định 1 Trưởng nhóm nhận việc.`
+        });
+      }
+      return;
+    }
+
+    // Pending custom technician / team assignment
     const pendingAssign = pendingAssignSessions.get(sessionKey);
     if (pendingAssign && !text.startsWith('/')) {
       pendingAssignSessions.delete(sessionKey);
+      if (pendingAssign.mode === 'team') {
+        const [leaderSegment, ...memberSegments] = text.split(/[-|]/).map(s => s.trim()).filter(Boolean);
+        const leaderRaw = leaderSegment || text;
+        const usernameMatch = leaderRaw.match(/@([A-Za-z0-9_]{3,})/);
+        const parsedUsername = usernameMatch ? usernameMatch[1] : '';
+        const parsedLeaderName = leaderRaw.replace(/@[A-Za-z0-9_]+/g, '').replace(/\s+/g, ' ').trim();
+        const finalLeaderName = parsedLeaderName || (parsedUsername ? `@${parsedUsername}` : leaderRaw);
+        const parsedMembers = memberSegments
+          .join(', ')
+          .split(/[,;]+/)
+          .map(s => s.trim())
+          .filter(Boolean);
+
+        await assignIncidentAndNotify({
+          incidentId: pendingAssign.incidentId,
+          assigneeName: finalLeaderName,
+          assigneeUsername: parsedUsername || undefined,
+          assignerName: pendingAssign.assignerName,
+          chatId: pendingAssign.chatId,
+          messageId: pendingAssign.messageId,
+          source: 'telegram',
+          assignmentMode: 'team',
+          teamSize: Math.max(pendingAssign.teamSize || 4, parsedMembers.length + 1),
+          teamMembers: parsedMembers,
+          leaderConfirmed: false
+        });
+        return;
+      }
+
       const usernameMatch = text.match(/@([A-Za-z0-9_]{3,})/);
       const parsedUsername = usernameMatch ? usernameMatch[1] : '';
       const parsedName = text.replace(/@[A-Za-z0-9_]+/g, '').replace(/\s+/g, ' ').trim();
@@ -1686,21 +2366,42 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       return;
     }
 
-    // Pending technician resolution note update
+    // Pending technician / Team Leader resolution report update
     const pendingNote = pendingNoteSessions.get(sessionKey);
     if (pendingNote && !text.startsWith('/')) {
       pendingNoteSessions.delete(sessionKey);
       const incident = await getIncidentById(pendingNote.incidentId);
       const nowIso = new Date().toISOString();
+      const finalReportText = msg.hasPhotoAttachment
+        ? text === '[Đính kèm ảnh nghiệm thu trên Telegram]'
+          ? 'Đã hoàn thành công việc (đính kèm ảnh nghiệm thu trên Telegram)'
+          : `${text} (kèm ảnh nghiệm thu trên Telegram)`
+        : text;
+
+      const resolvePayload: Record<string, any> = {
+        status: 'resolved',
+        resolutionNotes: finalReportText,
+        responderName: pendingNote.technicianName,
+        resolvedAt: incident?.resolvedAt || nowIso,
+        repairHistory: arrayUnion({
+          id: `hist-${Date.now()}`,
+          timestamp: nowIso,
+          action: pendingNote.isTeamLeaderReport
+            ? `Trưởng nhóm báo cáo hoàn thành (Nhóm ${incident?.teamSize || 2} người)`
+            : 'Cập nhật kết quả hoàn thành trên Telegram',
+          actor: pendingNote.technicianName,
+          notes: finalReportText
+        })
+      };
+
+      if (pendingNote.isTeamLeaderReport || incident?.assignmentMode === 'team') {
+        resolvePayload.leaderConfirmed = true;
+        resolvePayload.leaderConfirmedAt = incident?.leaderConfirmedAt || nowIso;
+      }
 
       await persistIncidentUpdate(
         pendingNote.incidentId,
-        {
-          status: 'resolved',
-          resolutionNotes: text,
-          responderName: pendingNote.technicianName,
-          resolvedAt: incident?.resolvedAt || nowIso
-        },
+        resolvePayload,
         incident?.deviceSn,
         true
       );
@@ -1708,14 +2409,18 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       if (incident) {
         const updated = {
           ...incident,
-          resolutionNotes: text,
-          responderName: pendingNote.technicianName
+          resolutionNotes: finalReportText,
+          responderName: pendingNote.technicianName,
+          resolvedAt: incident.resolvedAt || nowIso,
+          ...(pendingNote.isTeamLeaderReport || incident.assignmentMode === 'team'
+            ? { leaderConfirmed: true, leaderConfirmedAt: incident.leaderConfirmedAt || nowIso }
+            : {})
         };
         rememberIncident(pendingNote.incidentId, updated);
 
         const resolvedHTML = buildIncidentTelegramHTML(updated, 'resolved', {
           technicianName: pendingNote.technicianName,
-          resolutionNotes: text,
+          resolutionNotes: finalReportText,
           timestamp: updated.resolvedAt || nowIso
         });
 
@@ -1730,8 +2435,11 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
 
       await telegramApi('sendMessage', {
         chat_id: chatId,
+        reply_to_message_id: msg.message_id,
         parse_mode: 'HTML',
-        text: `✅ Đã cập nhật kết quả xử lý vào biên bản sự cố &amp; đồng bộ về Hệ thống Quản lý Thiết bị DUE!`
+        text: pendingNote.isTeamLeaderReport
+          ? `✅ <b>Đã ghi nhận báo cáo hoàn thành của Trưởng nhóm!</b>\nTrạng thái công việc đã chuyển sang <b>🟢 ĐÃ HOÀN THÀNH</b> và đồng bộ về Hệ thống Quản lý Thiết bị DUE.`
+          : `✅ Đã cập nhật kết quả xử lý vào biên bản sự cố &amp; đồng bộ về Hệ thống Quản lý Thiết bị DUE!`
       });
       return;
     }
@@ -1889,8 +2597,17 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
       const msg = update.message || update.channel_post || update.edited_message;
       if (msg) {
         recordChatFromMessage(msg);
-        if (msg.text) {
-          await handleTextMessage(msg);
+        const hasPhoto = Array.isArray(msg.photo) && msg.photo.length > 0;
+        const effectiveText =
+          msg.text ||
+          msg.caption ||
+          (hasPhoto ? '[Đính kèm ảnh nghiệm thu trên Telegram]' : '');
+        if (effectiveText) {
+          await handleTextMessage({
+            ...msg,
+            text: effectiveText,
+            hasPhotoAttachment: hasPhoto
+          });
         }
       }
     } catch (err) {
@@ -2104,13 +2821,17 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
           technicianUsername,
           technicianTelegramUserId,
           assignedBy,
-          chatId
+          chatId,
+          assignmentMode,
+          teamSize,
+          teamMembers,
+          leaderConfirmed
         } = req.body || {};
 
         const cleanTechName = sanitizePlainText(technicianName, 100);
         const cleanTechUsername = normalizeTelegramUsername(technicianUsername);
         if (!cleanTechName && !cleanTechUsername) {
-          return res.status(400).json({ error: 'Vui lòng cung cấp tên hoặc @username kỹ thuật viên.' });
+          return res.status(400).json({ error: 'Vui lòng cung cấp tên hoặc @username kỹ thuật viên / Trưởng nhóm.' });
         }
 
         const targetIncidentId =
@@ -2125,7 +2846,11 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
           assigneeTelegramUserId: sanitizePlainText(technicianTelegramUserId, 32) || undefined,
           assignerName: assignerLabel,
           chatId,
-          source: 'web'
+          source: 'web',
+          assignmentMode: assignmentMode === 'team' ? 'team' : 'individual',
+          teamSize: typeof teamSize === 'number' ? teamSize : Number(teamSize) || undefined,
+          teamMembers: Array.isArray(teamMembers) ? teamMembers : undefined,
+          leaderConfirmed: typeof leaderConfirmed === 'boolean' ? leaderConfirmed : undefined
         });
 
         if (!result.ok) {

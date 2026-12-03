@@ -798,6 +798,14 @@ export interface IncidentTelegramPayload {
   responderName?: string;
   resolvedAt?: string;
   resolutionNotes?: string;
+  assignmentMode?: 'individual' | 'team';
+  teamSize?: number;
+  teamLeadName?: string;
+  teamLeadUsername?: string;
+  teamLeadTelegramUserId?: string;
+  teamMembers?: string[];
+  leaderConfirmed?: boolean;
+  leaderConfirmedAt?: string;
 }
 
 function formatDeviceLine(deviceName?: string, deviceSn?: string): string {
@@ -843,10 +851,65 @@ export function buildIncidentTelegramHTML(
   const conditionDisplay = rawCondition ? escapeTelegramHTML(rawCondition) : '';
   const timeDisplay = formatVietnamTimestamp(options?.timestamp || new Date());
 
+  const isTeamTask =
+    incident.assignmentMode === 'team' ||
+    Boolean(incident.teamLeadName) ||
+    (Array.isArray(incident.teamMembers) && incident.teamMembers.length > 0) ||
+    (typeof incident.teamSize === 'number' && incident.teamSize >= 2);
+  const cleanMembers = Array.isArray(incident.teamMembers)
+    ? incident.teamMembers.map(m => String(m || '').trim()).filter(Boolean)
+    : [];
+  const effectiveTeamSize =
+    typeof incident.teamSize === 'number' && incident.teamSize >= 2
+      ? incident.teamSize
+      : cleanMembers.length > 0
+      ? cleanMembers.length + 1
+      : 0;
+  const teamMembersLine =
+    cleanMembers.length > 0
+      ? `🤝 <b>Thành viên phối hợp:</b> ${escapeTelegramHTML(cleanMembers.join(', '))}\n`
+      : '';
+  const teamSizeLine =
+    effectiveTeamSize >= 2
+      ? `👥 <b>Quy mô nhóm:</b> ${effectiveTeamSize} người\n`
+      : '';
+
   if (eventType === 'accepted') {
     const techDisplay = escapeTelegramHTML(
-      options?.technicianName || incident.acceptedBy || 'Kỹ thuật viên (Kỹ thuật DUE)'
+      options?.technicianName || incident.teamLeadName || incident.acceptedBy || 'Kỹ thuật viên (Kỹ thuật DUE)'
     );
+    const leadMention = incident.teamLeadName
+      ? formatTelegramMentionHTML(
+          incident.teamLeadName,
+          incident.teamLeadUsername,
+          incident.teamLeadTelegramUserId
+        )
+      : techDisplay;
+
+    if (isTeamTask) {
+      const statusLine = incident.leaderConfirmed
+        ? `📌 <b>Trạng thái:</b> 🟡 Trưởng nhóm đã nhận việc &amp; đang triển khai`
+        : `📌 <b>Trạng thái:</b> 🟠 Đã giao nhóm — Chờ Trưởng nhóm bấm nhận việc`;
+      const headerTitle = incident.leaderConfirmed
+        ? `👥 <b>NHÓM ĐANG TRIỂN KHAI CÔNG VIỆC</b> 👥`
+        : `👥 <b>PHÂN CÔNG NHÓM THỰC HIỆN CÔNG VIỆC</b> 👥`;
+      return (
+        `${headerTitle}\n\n` +
+        `📍 <b>${locationLabel}:</b> ${locationDisplay}\n` +
+        `💻 <b>Hạng mục / Thiết bị:</b> ${deviceDisplay}\n` +
+        (assignedUserDisplay ? `🧑‍💼 <b>Người sử dụng:</b> ${assignedUserDisplay}\n` : '') +
+        (conditionDisplay ? `⚠️ <b>Tình trạng:</b> ${conditionDisplay}\n` : '') +
+        `🚦 <b>Mức độ:</b> ${severityDisplay}\n` +
+        `👤 <b>Người báo / Giao:</b> ${reporterDisplay}\n` +
+        `👑 <b>Trưởng nhóm phụ trách:</b> ${leadMention}\n` +
+        teamSizeLine +
+        teamMembersLine +
+        `⏰ <b>Thời gian:</b> ${timeDisplay}\n\n` +
+        `${statusLine}\n\n` +
+        `💻 Hệ thống Quản lý Thiết bị DUE`
+      );
+    }
+
     return (
       `⚙️ <b>TIẾP NHẬN XỬ LÝ SỰ CỐ</b> ⚙️\n\n` +
       `📍 <b>${locationLabel}:</b> ${locationDisplay}\n` +
@@ -864,21 +927,23 @@ export function buildIncidentTelegramHTML(
 
   if (eventType === 'resolved') {
     const resolverDisplay = escapeTelegramHTML(
-      options?.technicianName || incident.responderName || incident.acceptedBy || 'Kỹ thuật viên (Kỹ thuật DUE)'
+      options?.technicianName || incident.responderName || incident.teamLeadName || incident.acceptedBy || 'Kỹ thuật viên (Kỹ thuật DUE)'
     );
     const notesDisplay = escapeTelegramHTML(
       options?.resolutionNotes || incident.resolutionNotes || 'Đã kiểm tra và khắc phục sự cố, thiết bị hoạt động bình thường'
     );
     return (
-      `✅ <b>SỰ CỐ ĐÃ ĐƯỢC KHẮC PHỤC HOÀN TẤT</b> ✅\n\n` +
+      `✅ <b>${isTeamTask ? 'CÔNG VIỆC NHÓM ĐÃ HOÀN THÀNH' : 'SỰ CỐ ĐÃ ĐƯỢC KHẮC PHỤC HOÀN TẤT'}</b> ✅\n\n` +
       `📍 <b>${locationLabel}:</b> ${locationDisplay}\n` +
-      `💻 <b>Thiết bị:</b> ${deviceDisplay}\n` +
+      `💻 <b>${isTeamTask ? 'Hạng mục / Thiết bị' : 'Thiết bị'}:</b> ${deviceDisplay}\n` +
       (assignedUserDisplay ? `🧑‍💼 <b>Người sử dụng:</b> ${assignedUserDisplay}\n` : '') +
       (conditionDisplay ? `⚠️ <b>Tình trạng ban đầu:</b> ${conditionDisplay}\n` : '') +
       `👤 <b>Người báo:</b> ${reporterDisplay}\n` +
-      `👨‍🔧 <b>Kỹ thuật xử lý:</b> ${resolverDisplay}\n` +
+      (isTeamTask
+        ? `👑 <b>Trưởng nhóm báo cáo:</b> ${resolverDisplay}\n` + teamSizeLine + teamMembersLine
+        : `👨‍🔧 <b>Kỹ thuật xử lý:</b> ${resolverDisplay}\n`) +
       `⏰ <b>Thời gian:</b> ${timeDisplay}\n\n` +
-      `📝 <b>Kết quả xử lý:</b>\n` +
+      `📝 <b>${isTeamTask ? 'Báo cáo kết quả hoàn thành' : 'Kết quả xử lý'}:</b>\n` +
       `${notesDisplay}\n\n` +
       `📌 <b>Trạng thái:</b> 🟢 Đã hoàn thành\n\n` +
       `💻 Hệ thống Quản lý Thiết bị DUE`

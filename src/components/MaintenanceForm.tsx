@@ -69,7 +69,12 @@ interface MaintenanceFormProps {
     incidentId: string,
     technicianName: string,
     technicianUsername?: string,
-    technicianTelegramUserId?: string
+    technicianTelegramUserId?: string,
+    teamOptions?: {
+      assignmentMode: 'individual' | 'team';
+      teamSize?: number;
+      teamMembers?: string[];
+    }
   ) => Promise<void> | void;
   telegramTeamMembers?: TelegramTeamMember[];
   onOpenScanner: (callback: (sn: string) => void) => void;
@@ -361,6 +366,10 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
   const [assignTechName, setAssignTechName] = useState('');
   const [assignTechUsername, setAssignTechUsername] = useState('');
   const [assignTechTelegramId, setAssignTechTelegramId] = useState('');
+  const [assignMode, setAssignMode] = useState<'individual' | 'team'>('individual');
+  const [assignTeamSize, setAssignTeamSize] = useState<number>(4);
+  const [assignSelectedMembers, setAssignSelectedMembers] = useState<string[]>([]);
+  const [assignExtraMembersText, setAssignExtraMembersText] = useState('');
   const [assignSubmitting, setAssignSubmitting] = useState(false);
 
   const effectiveTeamMembers =
@@ -372,9 +381,13 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
 
   const openAssignModal = (inc: IncidentReport) => {
     setAssigningIncidentId(inc.id);
-    setAssignTechName('');
-    setAssignTechUsername('');
-    setAssignTechTelegramId('');
+    setAssignMode(inc.assignmentMode === 'team' ? 'team' : 'individual');
+    setAssignTeamSize(inc.teamSize && inc.teamSize >= 2 ? inc.teamSize : 4);
+    setAssignSelectedMembers(inc.teamMembers || []);
+    setAssignExtraMembersText('');
+    setAssignTechName(inc.teamLeadName || '');
+    setAssignTechUsername(inc.teamLeadUsername ? `@${inc.teamLeadUsername}` : '');
+    setAssignTechTelegramId(inc.teamLeadTelegramUserId || '');
   };
 
 
@@ -3029,6 +3042,25 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                                 {inc.acceptanceNotes && (
                                   <p className="text-slate-600 text-[10px] italic">"{inc.acceptanceNotes}"</p>
                                 )}
+                                {inc.assignmentMode === 'team' && (
+                                  <div className="mt-1.5 rounded-lg bg-indigo-50/80 border border-indigo-200/70 px-2.5 py-1.5 space-y-0.5">
+                                    <p className="text-[10px] font-bold text-indigo-900">
+                                      👥 Nhóm {inc.teamSize || 2} người · 👑 Trưởng nhóm: {inc.teamLeadName || inc.acceptedBy}
+                                    </p>
+                                    {inc.teamMembers && inc.teamMembers.length > 0 && (
+                                      <p className="text-[10px] text-indigo-800">
+                                        🤝 Thành viên: {inc.teamMembers.join(', ')}
+                                      </p>
+                                    )}
+                                    {inc.status !== 'resolved' && (
+                                      <p className={`text-[10px] font-semibold ${inc.leaderConfirmed ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                        {inc.leaderConfirmed
+                                          ? '✅ Trưởng nhóm đã xác nhận nhận việc trên Telegram'
+                                          : '⏳ Chờ Trưởng nhóm bấm [Trưởng nhóm Nhận Việc] trên Bot'}
+                                      </p>
+                                    )}
+                                  </div>
+                                )}
                                 {inc.acceptedAt && (
                                   <p className="text-[9px] text-slate-400">
                                     ⏰ Lúc: {new Date(inc.acceptedAt).toLocaleString('vi-VN')}
@@ -3290,20 +3322,20 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
         );
       })()}
 
-      {/* Technician Assignment Modal (2-way synced with Telegram @phongcsvc_bot) */}
+      {/* Technician / Team Assignment Modal (2-way synced with Telegram @phongcsvc_bot) */}
       {assigningIncidentId !== null && (() => {
         const assigningInc = incidents.find(i => i.id === assigningIncidentId);
         if (!assigningInc) return null;
         return (
           <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-[100] animate-fade-in p-4">
-            <div className="bg-white rounded-2xl shadow-2xl border border-slate-100 max-w-md w-full p-6 space-y-4 animate-scale-up max-h-[90vh] overflow-y-auto">
+            <div className="bg-white rounded-2xl shadow-2xl border border-slate-100 max-w-lg w-full p-6 space-y-4 animate-scale-up max-h-[90vh] overflow-y-auto">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                   <UserPlus className="w-4 h-4 text-amber-600" />
                   <span>
                     {assigningInc.status === 'in_progress'
-                      ? 'Phân công lại Kỹ thuật viên'
-                      : 'Phân công Kỹ thuật viên tiếp nhận'}
+                      ? 'Phân công lại / Giao nhóm xử lý'
+                      : 'Phân công tiếp nhận & Giao việc theo nhóm'}
                   </span>
                 </h3>
                 <button
@@ -3332,12 +3364,75 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                 )}
               </div>
 
-              {/* Quick Pick Registered Team Members */}
+              {/* Assignment Mode Switcher */}
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-100 border border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setAssignMode('individual')}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold transition ${
+                    assignMode === 'individual'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  👤 Cá nhân (1 người)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAssignMode('team')}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold transition ${
+                    assignMode === 'team'
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  👥 Giao nhóm (2 / 4 / 6 người)
+                </button>
+              </div>
+
+              {assignMode === 'team' && (
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-indigo-950">Số người trong nhóm:</span>
+                    <div className="flex items-center gap-1.5">
+                      {[2, 4, 6, 8].map(sz => (
+                        <button
+                          key={sz}
+                          type="button"
+                          onClick={() => setAssignTeamSize(sz)}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition ${
+                            assignTeamSize === sz
+                              ? 'bg-indigo-600 text-white border-indigo-600'
+                              : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300'
+                          }`}
+                        >
+                          {sz} người
+                        </button>
+                      ))}
+                      <input
+                        type="number"
+                        min={2}
+                        max={20}
+                        value={assignTeamSize}
+                        onChange={e => setAssignTeamSize(Math.max(2, Math.min(20, Number(e.target.value) || 2)))}
+                        className="w-14 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-center text-slate-900"
+                      />
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-indigo-800 leading-relaxed">
+                    Giao <b>1 Trưởng nhóm</b> chịu trách nhiệm bấm <b>[👑 Trưởng nhóm Nhận Việc]</b> và báo cáo hoàn thành (văn bản / ảnh nghiệm thu) ngay trên Bot Telegram.
+                  </p>
+                </div>
+              )}
+
+              {/* Quick Pick Registered Team Members (Leader or Single Tech) */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1">
                     <Users className="w-3.5 h-3.5 text-sky-600" />
-                    Chọn nhanh thành viên nhóm ({effectiveTeamMembers.length})
+                    {assignMode === 'team'
+                      ? `1. Chọn 1 Trưởng nhóm (${effectiveTeamMembers.length})`
+                      : `Chọn nhanh thành viên nhóm (${effectiveTeamMembers.length})`}
                   </label>
                   {onOpenTelegramConfig && (
                     <button
@@ -3372,14 +3467,21 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                             setAssignTechName(member.name);
                             setAssignTechUsername(member.username ? `@${member.username}` : '');
                             setAssignTechTelegramId(member.telegramUserId || '');
+                            if (assignMode === 'team') {
+                              setAssignSelectedMembers(prev => prev.filter(n => n !== member.name));
+                            }
                           }}
                           className={`text-left p-2.5 rounded-xl border text-xs transition flex flex-col gap-0.5 ${
                             isSelected
-                              ? 'border-amber-500 bg-amber-50/90 text-amber-950 ring-2 ring-amber-200'
+                              ? assignMode === 'team'
+                                ? 'border-indigo-600 bg-indigo-50 text-indigo-950 ring-2 ring-indigo-200'
+                                : 'border-amber-500 bg-amber-50/90 text-amber-950 ring-2 ring-amber-200'
                               : 'border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50/40 text-slate-800'
                           }`}
                         >
-                          <span className="font-bold truncate">👤 {member.name}</span>
+                          <span className="font-bold truncate">
+                            {assignMode === 'team' ? '👑 ' : '👤 '}{member.name}
+                          </span>
                           {member.username ? (
                             <span className="text-[10px] font-mono text-sky-700 truncate">
                               @{member.username}
@@ -3396,11 +3498,47 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                 )}
               </div>
 
+              {/* Supporting Team Members Picker */}
+              {assignMode === 'team' && effectiveTeamMembers.length > 1 && (
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider">
+                    2. Thành viên phối hợp ({assignSelectedMembers.length}/{Math.max(1, assignTeamSize - 1)}, tùy chọn)
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {effectiveTeamMembers
+                      .filter(m => m.name !== assignTechName.trim())
+                      .map(member => {
+                        const picked = assignSelectedMembers.includes(member.name);
+                        return (
+                          <button
+                            key={`pick-${member.id}`}
+                            type="button"
+                            onClick={() =>
+                              setAssignSelectedMembers(prev =>
+                                prev.includes(member.name)
+                                  ? prev.filter(n => n !== member.name)
+                                  : [...prev, member.name]
+                              )
+                            }
+                            className={`px-2.5 py-1 rounded-lg border text-xs font-semibold transition ${
+                              picked
+                                ? 'border-emerald-500 bg-emerald-50 text-emerald-800'
+                                : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                            }`}
+                          >
+                            {picked ? '✓ ' : '+ '}{member.name}
+                          </button>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
+
               {/* Manual Input / Override */}
               <div className="space-y-2.5 pt-2 border-t border-slate-100">
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Tên kỹ thuật viên tiếp nhận *
+                    {assignMode === 'team' ? 'Tên Trưởng nhóm nhận việc *' : 'Tên kỹ thuật viên tiếp nhận *'}
                   </label>
                   <input
                     type="text"
@@ -3415,7 +3553,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                 </div>
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    @username Telegram (tùy chọn — để bot tag thông báo thẳng tới điện thoại)
+                    @username Telegram {assignMode === 'team' ? 'Trưởng nhóm ' : ''}(để bot tag thông báo thẳng tới điện thoại)
                   </label>
                   <div className="relative">
                     <AtSign className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -3431,6 +3569,20 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                     />
                   </div>
                 </div>
+                {assignMode === 'team' && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Nhập thêm thành viên khác (cách nhau bằng dấu phẩy, tùy chọn)
+                    </label>
+                    <input
+                      type="text"
+                      value={assignExtraMembersText}
+                      onChange={e => setAssignExtraMembersText(e.target.value)}
+                      placeholder="VD: Trần Văn B, Lê Văn C, Phạm Văn D"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none font-medium"
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center gap-3 pt-2">
@@ -3448,20 +3600,42 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                     if (!onAssignIncident || !assigningIncidentId) return;
                     setAssignSubmitting(true);
                     try {
+                      const extraNames = assignExtraMembersText
+                        .split(/[,;]+/)
+                        .map(s => s.trim())
+                        .filter(Boolean);
+                      const mergedMembers = Array.from(new Set([...assignSelectedMembers, ...extraNames]));
                       await onAssignIncident(
                         assigningIncidentId,
                         assignTechName.trim(),
                         normalizeTelegramUsername(assignTechUsername) || undefined,
-                        assignTechTelegramId || undefined
+                        assignTechTelegramId || undefined,
+                        assignMode === 'team'
+                          ? {
+                              assignmentMode: 'team',
+                              teamSize: Math.max(assignTeamSize, mergedMembers.length + 1),
+                              teamMembers: mergedMembers
+                            }
+                          : { assignmentMode: 'individual', teamSize: 1, teamMembers: [] }
                       );
                       setAssigningIncidentId(null);
                     } finally {
                       setAssignSubmitting(false);
                     }
                   }}
-                  className="flex-1 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:bg-slate-300 disabled:cursor-not-allowed text-white py-2.5 text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-md shadow-amber-200"
+                  className={`flex-1 rounded-xl disabled:bg-slate-300 disabled:cursor-not-allowed text-white py-2.5 text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-md ${
+                    assignMode === 'team'
+                      ? 'bg-indigo-600 hover:bg-indigo-700 shadow-indigo-200'
+                      : 'bg-amber-500 hover:bg-amber-600 shadow-amber-200'
+                  }`}
                 >
-                  <span>{assignSubmitting ? 'Đang đồng bộ...' : 'Giao & Đồng Bộ Telegram'}</span>
+                  <span>
+                    {assignSubmitting
+                      ? 'Đang đồng bộ...'
+                      : assignMode === 'team'
+                      ? `Giao Nhóm (${assignTeamSize} người) & Gửi Bot`
+                      : 'Giao & Đồng Bộ Telegram'}
+                  </span>
                 </button>
               </div>
             </div>

@@ -162,6 +162,15 @@ export interface IncidentReport {
   acceptedAt?: string;
   acceptanceNotes?: string;
   responderName?: string;
+  // Team / Group assignment (2, 4, 6+ members with 1 Team Leader)
+  assignmentMode?: 'individual' | 'team';
+  teamSize?: number;
+  teamLeadName?: string;
+  teamLeadUsername?: string;
+  teamLeadTelegramUserId?: string;
+  teamMembers?: string[];
+  leaderConfirmed?: boolean;
+  leaderConfirmedAt?: string;
   telegramBot?: string;
   telegramSent?: boolean;
   telegramMessageId?: number;
