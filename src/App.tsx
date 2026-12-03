@@ -1233,6 +1233,76 @@ export default function App() {
     }
   };
 
+  const handleDeleteIncident = async (incidentId: string) => {
+    const inc = incidents.find(i => i.id === incidentId);
+    try {
+      await deleteDoc(doc(db, 'incidents', incidentId));
+      addToast(
+        'Đã Xoá Lịch Sử Sửa Chữa',
+        inc
+          ? `Đã xoá hồ sơ sửa chữa ${inc.deviceName} (${inc.room}).`
+          : 'Đã xoá hồ sơ sửa chữa khỏi hệ thống.',
+        'info',
+        inc?.deviceSn
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `incidents/${incidentId}`);
+    }
+  };
+
+  const handleDeleteMultipleIncidents = async (incidentIds: string[]) => {
+    const uniqueIds = Array.from(new Set(incidentIds.filter(Boolean)));
+    if (uniqueIds.length === 0) return;
+    try {
+      await Promise.all(uniqueIds.map(id => deleteDoc(doc(db, 'incidents', id))));
+      addToast(
+        'Đã Xoá Lịch Sử Sửa Chữa',
+        `Đã xoá ${uniqueIds.length} hồ sơ lịch sử sửa chữa khỏi cơ sở dữ liệu.`,
+        'success'
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, 'incidents');
+    }
+  };
+
+  const handleDeleteInspection = async (inspectionId: string) => {
+    try {
+      await deleteDoc(doc(db, 'inspections', inspectionId));
+      addToast('Đã Xoá Nhật Ký Kiểm Tra', 'Đã xoá bản ghi kiểm tra định kỳ khỏi lịch sử.', 'info');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `inspections/${inspectionId}`);
+    }
+  };
+
+  const handleDeleteReplacement = async (replacementId: string) => {
+    try {
+      await deleteDoc(doc(db, 'replacements', replacementId));
+      addToast('Đã Xoá Nhật Ký Thay Vật Tư', 'Đã xoá bản ghi thay thế linh kiện khỏi lịch sử.', 'info');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `replacements/${replacementId}`);
+    }
+  };
+
+  const handleClearMaintenanceHistory = async (inspectionIds: string[], replacementIds: string[]) => {
+    const uniqueInsp = Array.from(new Set(inspectionIds.filter(Boolean)));
+    const uniqueRep = Array.from(new Set(replacementIds.filter(Boolean)));
+    const total = uniqueInsp.length + uniqueRep.length;
+    if (total === 0) return;
+    try {
+      await Promise.all([
+        ...uniqueInsp.map(id => deleteDoc(doc(db, 'inspections', id))),
+        ...uniqueRep.map(id => deleteDoc(doc(db, 'replacements', id)))
+      ]);
+      addToast(
+        'Đã Xoá Nhật Ký Bảo Trì',
+        `Đã xoá ${total} bản ghi lịch sử kiểm tra & thay thế vật tư.`,
+        'success'
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, 'maintenance_history');
+    }
+  };
+
   const handleUpdateIncidentAi = async (incidentId: string, analysis: AiIncidentAnalysisResult) => {
     const nowIso = new Date().toISOString();
     const aiEvent: RepairHistoryEvent = {
@@ -1919,6 +1989,8 @@ export default function App() {
                 onAcceptIncident={handleAcceptIncident}
                 onAssignIncident={handleAssignIncident}
                 onResolveIncident={handleResolveIncident}
+                onDeleteIncident={handleDeleteIncident}
+                onDeleteMultipleIncidents={handleDeleteMultipleIncidents}
                 onUpdateIncidentAi={handleUpdateIncidentAi}
                 onAddKbEntry={handleAddKbEntry}
                 onUpdateKbEntry={handleUpdateKbEntry}
@@ -1952,6 +2024,9 @@ export default function App() {
                   onResolveIncident={handleResolveIncident}
                   onAcceptIncident={handleAcceptIncident}
                   onAssignIncident={handleAssignIncident}
+                  onDeleteInspection={handleDeleteInspection}
+                  onDeleteReplacement={handleDeleteReplacement}
+                  onClearMaintenanceHistory={handleClearMaintenanceHistory}
                   telegramTeamMembers={telegramTeamMembers}
                   onOpenScanner={handleOpenScannerWithCallback}
                   onOpenRoomQRPrint={() => setIsRoomQRPrintOpen(true)}

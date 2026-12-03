@@ -90,6 +90,8 @@ interface IncidentCenterProps {
     }
   ) => Promise<void> | void;
   onResolveIncident: (incidentId: string, resolutionNotes: string) => Promise<void> | void;
+  onDeleteIncident?: (incidentId: string) => Promise<void> | void;
+  onDeleteMultipleIncidents?: (incidentIds: string[]) => Promise<void> | void;
   onUpdateIncidentAi: (incidentId: string, analysis: AiIncidentAnalysisResult) => Promise<void>;
   onAddKbEntry: (
     entry: Omit<KnowledgeBaseEntry, 'id' | 'createdAt' | 'updatedAt' | 'usageCount'>
@@ -236,6 +238,8 @@ export const IncidentCenter: React.FC<IncidentCenterProps> = ({
   onAcceptIncident,
   onAssignIncident,
   onResolveIncident,
+  onDeleteIncident,
+  onDeleteMultipleIncidents,
   onUpdateIncidentAi,
   onAddKbEntry,
   onUpdateKbEntry,
@@ -283,6 +287,15 @@ export const IncidentCenter: React.FC<IncidentCenterProps> = ({
 
   // Timeline Drawer Modal
   const [timelineIncident, setTimelineIncident] = useState<IncidentReport | null>(null);
+
+  // Delete Repair History Confirmation Modal
+  const [deleteHistoryConfirm, setDeleteHistoryConfirm] = useState<{
+    mode: 'single' | 'bulk';
+    ids: string[];
+    title: string;
+    subtitle: string;
+  } | null>(null);
+  const [deletingHistory, setDeletingHistory] = useState(false);
 
   // Technician job table expand/collapse state & live ticker for in-progress durations
   const [collapsedTechs, setCollapsedTechs] = useState<Record<string, boolean>>({});
@@ -2482,6 +2495,29 @@ export const IncidentCenter: React.FC<IncidentCenterProps> = ({
                   <option value="in_progress">Đang sửa chữa</option>
                   <option value="resolved">Đã hoàn tất</option>
                 </select>
+
+                {currentUser?.role !== 'staff' &&
+                  onDeleteMultipleIncidents &&
+                  filteredHistoryIncidents.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDeleteHistoryConfirm({
+                          mode: 'bulk',
+                          ids: filteredHistoryIncidents.map((i) => i.id),
+                          title: `Xoá ${filteredHistoryIncidents.length} hồ sơ lịch sử sửa chữa?`,
+                          subtitle:
+                            historySearch.trim() || historyStatusFilter !== 'all'
+                              ? 'Thao tác này sẽ xoá vĩnh viễn toàn bộ các hồ sơ đang hiển thị theo bộ lọc hiện tại khỏi cơ sở dữ liệu.'
+                              : 'Thao tác này sẽ xoá vĩnh viễn toàn bộ lịch sử sửa chữa hiện có khỏi cơ sở dữ liệu và không thể khôi phục.'
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 px-3 py-1.5 text-xs font-semibold text-rose-700 transition"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Xoá lịch sử ({filteredHistoryIncidents.length})
+                    </button>
+                  )}
               </div>
             </div>
 
@@ -2506,17 +2542,17 @@ export const IncidentCenter: React.FC<IncidentCenterProps> = ({
                       key={inc.id}
                       className="rounded-xl border border-slate-200 bg-white overflow-hidden"
                     >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedHistoryIds((prev) => ({
-                            ...prev,
-                            [inc.id]: !isExpanded
-                          }))
-                        }
-                        className="w-full px-4 py-3 bg-slate-50/70 hover:bg-slate-100/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-left transition"
-                      >
-                        <div className="min-w-0">
+                      <div className="w-full px-4 py-3 bg-slate-50/70 hover:bg-slate-100/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 transition">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedHistoryIds((prev) => ({
+                              ...prev,
+                              [inc.id]: !isExpanded
+                            }))
+                          }
+                          className="min-w-0 flex-1 text-left"
+                        >
                           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                             <span className={`font-semibold ${stat.textClass}`}>{stat.label}</span>
                             <span aria-hidden="true">·</span>
@@ -2561,12 +2597,41 @@ export const IncidentCenter: React.FC<IncidentCenterProps> = ({
                             {inc.deviceName} · {inc.room}
                             {inc.deviceSn && inc.deviceSn !== 'N/A' ? ` (SN: ${inc.deviceSn})` : ''}
                           </p>
-                        </div>
+                        </button>
 
-                        <span className="text-xs font-semibold text-blue-600 shrink-0 tabular-nums">
-                          {timeline.length} mốc sự kiện {isExpanded ? '▴' : '▾'}
-                        </span>
-                      </button>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedHistoryIds((prev) => ({
+                                ...prev,
+                                [inc.id]: !isExpanded
+                              }))
+                            }
+                            className="text-xs font-semibold text-blue-600 hover:text-blue-700 tabular-nums"
+                          >
+                            {timeline.length} mốc sự kiện {isExpanded ? '▴' : '▾'}
+                          </button>
+                          {currentUser?.role !== 'staff' && onDeleteIncident && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeleteHistoryConfirm({
+                                  mode: 'single',
+                                  ids: [inc.id],
+                                  title: 'Xoá hồ sơ lịch sử sửa chữa này?',
+                                  subtitle: `${inc.deviceName} · ${inc.room} (${formatDateTimeVN(inc.reportedAt, true)}). Hồ sơ sẽ bị xoá vĩnh viễn khỏi cơ sở dữ liệu.`
+                                })
+                              }
+                              title="Xoá hồ sơ lịch sử này"
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 px-2 py-1 text-xs font-semibold text-rose-600 transition"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Xoá
+                            </button>
+                          )}
+                        </div>
+                      </div>
 
                       {isExpanded && (
                         <div className="p-4 space-y-3 border-t border-slate-100">
@@ -2621,6 +2686,57 @@ export const IncidentCenter: React.FC<IncidentCenterProps> = ({
               </div>
             )}
           </div>
+
+          {deleteHistoryConfirm && (
+            <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+              <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 space-y-4 shadow-xl">
+                <div className="flex items-start gap-3">
+                  <div className="h-9 w-9 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+                    <Trash2 className="h-4 w-4" />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="text-sm font-bold text-slate-900">
+                      {deleteHistoryConfirm.title}
+                    </h3>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      {deleteHistoryConfirm.subtitle}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    disabled={deletingHistory}
+                    onClick={() => setDeleteHistoryConfirm(null)}
+                    className="rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 transition"
+                  >
+                    Hủy bỏ
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingHistory}
+                    onClick={async () => {
+                      setDeletingHistory(true);
+                      try {
+                        if (deleteHistoryConfirm.mode === 'single' && onDeleteIncident) {
+                          await onDeleteIncident(deleteHistoryConfirm.ids[0]);
+                        } else if (deleteHistoryConfirm.mode === 'bulk' && onDeleteMultipleIncidents) {
+                          await onDeleteMultipleIncidents(deleteHistoryConfirm.ids);
+                        }
+                        setDeleteHistoryConfirm(null);
+                      } finally {
+                        setDeletingHistory(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:bg-rose-300 px-3.5 py-2 text-xs font-bold text-white transition"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {deletingHistory ? 'Đang xoá...' : 'Xác nhận xoá'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

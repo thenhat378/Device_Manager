@@ -48,7 +48,8 @@ import {
   Settings,
   Users,
   UserPlus,
-  AtSign
+  AtSign,
+  Trash2
 } from 'lucide-react';
 
 interface MaintenanceFormProps {
@@ -76,6 +77,9 @@ interface MaintenanceFormProps {
       teamMembers?: string[];
     }
   ) => Promise<void> | void;
+  onDeleteInspection?: (inspectionId: string) => Promise<void> | void;
+  onDeleteReplacement?: (replacementId: string) => Promise<void> | void;
+  onClearMaintenanceHistory?: (inspectionIds: string[], replacementIds: string[]) => Promise<void> | void;
   telegramTeamMembers?: TelegramTeamMember[];
   onOpenScanner: (callback: (sn: string) => void) => void;
   onReturnToDevices?: () => void;
@@ -103,6 +107,9 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
   onResolveIncident,
   onAcceptIncident,
   onAssignIncident,
+  onDeleteInspection,
+  onDeleteReplacement,
+  onClearMaintenanceHistory,
   telegramTeamMembers,
   onOpenScanner,
   onReturnToDevices,
@@ -371,6 +378,16 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
   const [assignSelectedMembers, setAssignSelectedMembers] = useState<string[]>([]);
   const [assignExtraMembersText, setAssignExtraMembersText] = useState('');
   const [assignSubmitting, setAssignSubmitting] = useState(false);
+
+  // Delete Maintenance History confirmation modal
+  const [deleteHistoryModal, setDeleteHistoryModal] = useState<{
+    mode: 'inspection' | 'replacement' | 'all';
+    inspectionIds: string[];
+    replacementIds: string[];
+    title: string;
+    subtitle: string;
+  } | null>(null);
+  const [deletingHistory, setDeletingHistory] = useState(false);
 
   const effectiveTeamMembers =
     telegramTeamMembers !== undefined && telegramTeamMembers.length > 0
@@ -3162,18 +3179,22 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
       )}
 
       {/* 4. Combined Maintenance Timeline */}
-      {activeSubTab === 'history' && (
+      {activeSubTab === 'history' && (() => {
+        const filteredInspections = inspections.filter(i => !selectedDeviceSn || i.deviceSn === selectedDeviceSn);
+        const filteredReplacements = replacements.filter(r => !selectedDeviceSn || r.deviceSn === selectedDeviceSn);
+        const totalHistoryCount = filteredInspections.length + filteredReplacements.length;
+        return (
         <div className="rounded-2xl bg-white p-6 shadow-sm border border-slate-200 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
             <div>
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <Activity className="h-5 w-5 text-emerald-600" />
-                Nhật Ký Bảo Trì, Sửa Chữa & Thay Thế Vật Tư Toàn Trường
+                Nhật Ký Bảo Trì, Sửa Chữa &amp; Thay Thế Vật Tư Toàn Trường
               </h3>
               <p className="text-xs text-slate-500">Dòng thời gian tổng hợp lịch sử kiểm tra định kỳ, hỏng hóc và thay linh kiện</p>
             </div>
 
-            <div className="w-full sm:w-64 flex gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <input
                 type="file"
                 ref={fileInputRef}
@@ -3195,24 +3216,66 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                 <Download className="h-4 w-4" />
                 Excel
               </button>
+              {currentUser?.role !== 'staff' && onClearMaintenanceHistory && totalHistoryCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDeleteHistoryModal({
+                      mode: 'all',
+                      inspectionIds: filteredInspections.map(i => i.id),
+                      replacementIds: filteredReplacements.map(r => r.id),
+                      title: `Xoá ${totalHistoryCount} bản ghi lịch sử bảo trì?`,
+                      subtitle: 'Toàn bộ lịch sử kiểm tra định kỳ và thay thế vật tư đang hiển thị sẽ bị xoá vĩnh viễn khỏi cơ sở dữ liệu.'
+                    })
+                  }
+                  className="flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 px-3.5 py-2 text-xs font-semibold text-rose-700 transition"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Xoá lịch sử ({totalHistoryCount})
+                </button>
+              )}
             </div>
           </div>
 
           <div className="space-y-4 pt-2">
+            {totalHistoryCount === 0 && (
+              <div className="rounded-xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-500">
+                Chưa có dữ liệu lịch sử kiểm tra hoặc thay thế vật tư.
+              </div>
+            )}
+
             {/* Inspections list */}
-            {inspections
-              .filter(i => !selectedDeviceSn || i.deviceSn === selectedDeviceSn)
-              .map(i => (
+            {filteredInspections.map(i => (
                 <div key={i.id} className="flex gap-4 items-start p-4 rounded-xl border border-slate-200 bg-slate-50/50">
                   <div className="h-10 w-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 font-bold text-xs">
                     KĐ
                   </div>
                   <div className="flex-grow space-y-1">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-slate-900 text-xs">
                         Kiểm tra định kỳ: {i.deviceName} ({i.deviceSn})
                       </span>
-                      <span className="text-xs font-semibold text-slate-500">{formatDate(i.inspectionDate)}</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs font-semibold text-slate-500">{formatDate(i.inspectionDate)}</span>
+                        {currentUser?.role !== 'staff' && onDeleteInspection && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDeleteHistoryModal({
+                                mode: 'inspection',
+                                inspectionIds: [i.id],
+                                replacementIds: [],
+                                title: 'Xoá bản ghi kiểm tra định kỳ này?',
+                                subtitle: `${i.deviceName} (${i.deviceSn}) — ngày ${formatDate(i.inspectionDate)}.`
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-600 transition"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            Xoá
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <p className="text-xs text-slate-600">
                       Người kiểm tra: <strong>{i.inspectorName}</strong> • Kết quả: <span className="font-bold uppercase text-emerald-700">{i.result}</span>
@@ -3223,19 +3286,37 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
             ))}
 
             {/* Replacements list */}
-            {replacements
-              .filter(r => !selectedDeviceSn || r.deviceSn === selectedDeviceSn)
-              .map(r => (
+            {filteredReplacements.map(r => (
                 <div key={r.id} className="flex gap-4 items-start p-4 rounded-xl border border-slate-200 bg-amber-50/30">
                   <div className="h-10 w-10 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0 font-bold text-xs">
                     LK
                   </div>
                   <div className="flex-grow space-y-1">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-slate-900 text-xs">
                         Thay vật tư: {r.partName} ({r.deviceSn})
                       </span>
-                      <span className="text-xs font-bold text-emerald-700">{r.cost.toLocaleString('vi-VN')} đ</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs font-bold text-emerald-700">{r.cost.toLocaleString('vi-VN')} đ</span>
+                        {currentUser?.role !== 'staff' && onDeleteReplacement && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDeleteHistoryModal({
+                                mode: 'replacement',
+                                inspectionIds: [],
+                                replacementIds: [r.id],
+                                title: 'Xoá bản ghi thay thế vật tư này?',
+                                subtitle: `${r.partName} cho thiết bị ${r.deviceName} (${r.deviceSn}).`
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-600 transition"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            Xoá
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <p className="text-xs text-slate-600">
                       Thiết bị: {r.deviceName} • Kỹ thuật viên: <strong>{r.replacedBy}</strong> ({formatDate(r.replacementDate)})
@@ -3245,8 +3326,61 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
                 </div>
             ))}
           </div>
+
+          {deleteHistoryModal && (
+            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-[100] p-4">
+              <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-5 space-y-4">
+                <div className="flex items-start gap-3">
+                  <div className="h-9 w-9 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+                    <Trash2 className="h-4 w-4" />
+                  </div>
+                  <div className="space-y-1">
+                    <h4 className="text-sm font-bold text-slate-900">{deleteHistoryModal.title}</h4>
+                    <p className="text-xs text-slate-600 leading-relaxed">{deleteHistoryModal.subtitle}</p>
+                  </div>
+                </div>
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    disabled={deletingHistory}
+                    onClick={() => setDeleteHistoryModal(null)}
+                    className="rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 transition"
+                  >
+                    Hủy bỏ
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingHistory}
+                    onClick={async () => {
+                      setDeletingHistory(true);
+                      try {
+                        if (deleteHistoryModal.mode === 'inspection' && onDeleteInspection) {
+                          await onDeleteInspection(deleteHistoryModal.inspectionIds[0]);
+                        } else if (deleteHistoryModal.mode === 'replacement' && onDeleteReplacement) {
+                          await onDeleteReplacement(deleteHistoryModal.replacementIds[0]);
+                        } else if (deleteHistoryModal.mode === 'all' && onClearMaintenanceHistory) {
+                          await onClearMaintenanceHistory(
+                            deleteHistoryModal.inspectionIds,
+                            deleteHistoryModal.replacementIds
+                          );
+                        }
+                        setDeleteHistoryModal(null);
+                      } finally {
+                        setDeletingHistory(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:bg-rose-300 px-3.5 py-2 text-xs font-bold text-white transition"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {deletingHistory ? 'Đang xoá...' : 'Xác nhận xoá'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
-      )}
+        );
+      })()}
 
       {/* Custom Incident Resolution Dialog Modal */}
       {resolvingIncidentId !== null && (() => {
