@@ -3154,12 +3154,12 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
         }
 
         webhookUrlActive = '';
-        if (!pollingActive) {
+        if (!process.env.VERCEL && !pollingActive) {
           pollingActive = true;
           void pollOnce();
         }
 
-        res.json({ success: true, mode: 'polling' });
+        res.json({ success: true, mode: process.env.VERCEL ? 'idle' : 'polling' });
       } catch (err: any) {
         res.status(500).json({ error: err?.message || 'Lỗi reset Webhook' });
       }
@@ -3167,11 +3167,22 @@ export function createTelegramBotService(getFirestoreDb: () => any) {
 
     // 8. Inbound Telegram Webhook Receiver
     app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
+      if (process.env.VERCEL) {
+        await loadConfigFromFirestore();
+      }
       const headerSecret = req.headers['x-telegram-bot-api-secret-token'];
       if (webhookUrlActive && headerSecret && headerSecret !== webhookSecret) {
         return res.status(403).json({ error: 'Invalid webhook secret' });
       }
-      // Respond 200 OK immediately so Telegram does not retry while processing
+      if (process.env.VERCEL) {
+        try {
+          await handleTelegramUpdate(req.body);
+        } catch (err) {
+          console.error('[Telegram] Webhook processing error:', err);
+        }
+        return res.status(200).json({ ok: true });
+      }
+      // On persistent servers, respond 200 OK immediately so Telegram does not retry while processing
       res.status(200).json({ ok: true });
       await handleTelegramUpdate(req.body);
     });

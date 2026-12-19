@@ -4,6 +4,7 @@
  */
 
 import React, { useEffect, useMemo, useState, useRef } from 'react';
+import { parseJsonSafe } from './utils/http';
 import { 
   Device, 
   InspectionRecord, 
@@ -109,7 +110,7 @@ export default function App() {
       credentials: 'same-origin',
       cache: 'no-store'
     })
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => (res.ok ? parseJsonSafe(res) : null))
       .then((data) => {
         if (!active) return;
         if (data?.authenticated && data?.user && data?.token) {
@@ -921,7 +922,7 @@ export default function App() {
         })
       });
 
-      const resData = await res.json();
+      const resData = await parseJsonSafe(res);
       if (!res.ok) {
         const errMsg = resData.error || '';
         if (resData.noChatId || !chatId || errMsg.includes('chat not found') || errMsg.includes('TELEGRAM_BOT_TOKEN')) {

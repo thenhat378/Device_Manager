@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { parseJsonSafe } from '../utils/http';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import { DUELogo } from './DUELogo';
 import {
@@ -319,7 +320,7 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
   useEffect(() => {
     if (viewMode !== 'scan' || (availableRooms.length > 0 && publicUnits.length > 0)) return;
     fetch('/api/public/rooms')
-      .then(r => r.json())
+      .then(r => parseJsonSafe(r))
       .then(data => {
         if (data?.success) {
           if (Array.isArray(data.rooms)) {
@@ -505,7 +506,7 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
         try {
           const res = await fetch(`/api/public/incident-status/${encodeURIComponent(ticket.id)}`);
           if (!res.ok) continue;
-          const data = await res.json();
+          const data = await parseJsonSafe(res);
           const inc = data?.incident;
           if (!inc) continue;
 
@@ -624,7 +625,7 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
       if (cleanFacultyOverride) params.set('faculty', cleanFacultyOverride);
       if (roomTypeOverride) params.set('type', roomTypeOverride === 'department' ? 'dept' : 'classroom');
       const res = await fetch(`/api/public/room-devices?${params.toString()}`);
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (res.ok && data.success) {
         startConversationForContext({
           room: data.room || roomName,
@@ -663,7 +664,7 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
 
     try {
       const res = await fetch(`/api/public/resolve-scan?code=${encodeURIComponent(cleaned)}`);
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (res.ok && data.success) {
         const resolvedKind = detectRoomLocationKind({
           room: data.room || cleaned,
@@ -821,7 +822,7 @@ export const PublicRoomReportView: React.FC<PublicRoomReportViewProps> = ({
         })
       });
 
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) {
         throw new Error(data.error || 'Không thể gửi báo cáo sự cố.');
       }

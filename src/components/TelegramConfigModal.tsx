@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { parseJsonSafe } from '../utils/http';
 import {
   Send,
   Bot,
@@ -84,7 +85,7 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
     setLoadingStatus(true);
     try {
       const res = await fetch('/api/telegram/status');
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (res.ok && data.success) {
         setServerStatus(data);
         if (data.chatId && !chatId) {
@@ -131,7 +132,7 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ teamMembers: nextMembers })
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) {
         setStatusMessage({
           type: 'error',
@@ -228,7 +229,7 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
           botToken: targetToken || undefined
         })
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
 
       if (!res.ok) {
         setStatusMessage({ type: 'error', text: data.error || 'Không thể lưu cấu hình Telegram.' });
@@ -263,7 +264,7 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({})
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
 
       if (res.ok && data.chats && data.chats.length > 0) {
         setDetectedChats(data.chats);
@@ -295,7 +296,7 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({})
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (res.ok) {
         setStatusMessage({
           type: 'success',
@@ -321,7 +322,7 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({})
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (res.ok) {
         setStatusMessage({
           type: 'success',
@@ -366,7 +367,7 @@ export const TelegramConfigModal: React.FC<TelegramConfigModalProps> = ({
           eventType: 'new'
         })
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (res.ok) {
         setStatusMessage({
           type: 'success',

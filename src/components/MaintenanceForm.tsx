@@ -6,6 +6,7 @@ import { MaintenanceCalendar } from './MaintenanceCalendar';
 import { db } from '../lib/firebase';
 import { doc, setDoc, onSnapshot } from 'firebase/firestore';
 import { formatDate } from '../utils';
+import { parseJsonSafe } from '../utils/http';
 import { LECTURE_HALLS } from '../data/mockData';
 import {
   TELEGRAM_BOT_USERNAME,
@@ -276,7 +277,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
     try {
       const res = await fetch('/api/telegram/status');
       if (res.ok) {
-        const data = await res.json();
+        const data = await parseJsonSafe(res);
         setTelegramServerStatus({
           hasToken: Boolean(data.tokenValid),
           botUsername: data.botUsername || TELEGRAM_BOT_USERNAME,
@@ -419,7 +420,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ webhookUrl: n8nWebhookUrl })
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (res.ok) {
         setN8nTestResult('✅ Đã kích hoạt n8n workflow & gửi Telegram thành công!');
       } else {
@@ -462,7 +463,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
           eventType: 'new',
         })
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (res.ok) {
         setTelegramTestResult(`✅ Đã gửi tin nhắn cảnh báo thử nghiệm (kèm nút Tiếp nhận & Đã khắc phục) đến ${TELEGRAM_BOT_DISPLAY_NAME}!`);
       } else {
@@ -484,7 +485,7 @@ export const MaintenanceForm: React.FC<MaintenanceFormProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({})
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (res.ok) {
         setTelegramTestResult(`✅ Đã giải phóng Webhook và bật chế độ lắng nghe 2 chiều cho ${TELEGRAM_BOT_DISPLAY_NAME}. Hãy gửi /id hoặc /start cho bot rồi bấm "Tự động quét Chat ID".`);
         fetchTelegramStatus();

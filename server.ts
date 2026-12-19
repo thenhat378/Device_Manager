@@ -1,7 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
 import path from 'path';
-import { createServer as createViteServer } from 'vite';
 import { eq, desc, inArray } from 'drizzle-orm';
 import { GoogleGenAI } from '@google/genai';
 import { initializeApp } from 'firebase/app';
@@ -32,13 +31,55 @@ import {
   transfers
 } from './src/db/schema.ts';
 
+const isVercel = Boolean(process.env.VERCEL);
+
+function loadFirebaseConfig(): Record<string, any> | null {
+  const candidatePaths = [
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    ...(typeof __dirname !== 'undefined'
+      ? [
+          path.resolve(__dirname, 'firebase-applet-config.json'),
+          path.resolve(__dirname, '../firebase-applet-config.json')
+        ]
+      : [])
+  ];
+
+  for (const cfgPath of candidatePaths) {
+    try {
+      if (fs.existsSync(cfgPath)) {
+        return JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+      }
+    } catch (err) {
+      console.warn(`Could not read Firebase config at ${cfgPath}:`, err);
+    }
+  }
+
+  if (process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_API_KEY) {
+    return {
+      projectId: process.env.FIREBASE_PROJECT_ID,
+      apiKey: process.env.FIREBASE_API_KEY,
+      authDomain: process.env.FIREBASE_AUTH_DOMAIN,
+      firestoreDatabaseId: process.env.FIREBASE_DATABASE_ID,
+      storageBucket: process.env.FIREBASE_STORAGE_BUCKET,
+      messagingSenderId: process.env.FIREBASE_MESSAGING_SENDER_ID,
+      appId: process.env.FIREBASE_APP_ID
+    };
+  }
+
+  return null;
+}
+
 // Initialize Firestore on Server-side
 let dbFirestore: any = null;
 try {
-  const firebaseConfig = JSON.parse(fs.readFileSync('./firebase-applet-config.json', 'utf8'));
-  const appFirestore = initializeApp(firebaseConfig);
-  dbFirestore = getFirestore(appFirestore, firebaseConfig.firestoreDatabaseId);
-  console.log("Initialized Firestore on server successfully.");
+  const firebaseConfig = loadFirebaseConfig();
+  if (firebaseConfig) {
+    const appFirestore = initializeApp(firebaseConfig);
+    dbFirestore = getFirestore(appFirestore, firebaseConfig.firestoreDatabaseId);
+    console.log("Initialized Firestore on server successfully.");
+  } else {
+    console.warn("Firebase config file/env not found; Firestore server features disabled.");
+  }
 } catch (err) {
   console.error("Failed to initialize Firestore on server:", err);
 }
@@ -76,9 +117,8 @@ async function safeTriggerWebhook(url: string, payload: any, retries = 3, delayM
   throw lastError || new Error('All webhook attempts failed');
 }
 
-async function startServer() {
+export function createExpressApp() {
   const app = express();
-  const PORT = 3000;
 
   app.set('trust proxy', 1);
   app.use(express.json());
@@ -707,7 +747,10 @@ do_khan_cap: "Chưa xác định"`;
   // Direct 2-Way Telegram Bot (@phongcsvc_bot) & Classroom QR Reporting Routes
   const telegramBot = createTelegramBotService(() => dbFirestore);
   telegramBot.registerRoutes(app);
-  telegramBot.start();
+  // Continuous long-polling is only valid on persistent servers (not Vercel serverless functions)
+  if (!isVercel) {
+    telegramBot.start();
+  }
 
   // AI Fault Classification, Room/Device/Severity Detection, KB Grounding & Technician Recommendation
   registerAiTriageRoutes(app, () => dbFirestore);
@@ -1092,8 +1135,17 @@ do_khan_cap: "Chưa xác định"`;
     });
   });
 
+  return app;
+}
+
+export const app = createExpressApp();
+
+async function startServer() {
+  const PORT = Number(process.env.PORT) || 3000;
+
   // Serve Vite in development or static files in production
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -1143,4 +1195,8 @@ do_khan_cap: "Chưa xác định"`;
   });
 }
 
-startServer();
+if (!isVercel && process.env.SKIP_SERVER_LISTEN !== 'true') {
+  void startServer();
+}
+
+export default app;
