@@ -93,17 +93,35 @@ export function parseSessionCookieFromHeader(cookieHeader?: string): string | nu
   return null;
 }
 
-function setSessionCookie(res: Response, token: string) {
+function isSecureRequest(req?: Request): boolean {
+  if (!req) return true;
+  const proto = String(req.headers['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (proto === 'https') return true;
+  if (proto === 'http') return false;
+  return Boolean(req.secure);
+}
+
+function getCookieAttributes(req?: Request): string {
+  if (isSecureRequest(req)) {
+    return 'HttpOnly; Secure; SameSite=None; Partitioned';
+  }
+  return 'HttpOnly; SameSite=Lax';
+}
+
+function setSessionCookie(res: Response, token: string, req?: Request) {
   res.append(
     'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=${token}; Path=/; Max-Age=${SESSION_TTL_SECONDS}; HttpOnly; Secure; SameSite=None; Partitioned`
+    `${SESSION_COOKIE_NAME}=${token}; Path=/; Max-Age=${SESSION_TTL_SECONDS}; ${getCookieAttributes(req)}`
   );
 }
 
-function clearSessionCookie(res: Response) {
+function clearSessionCookie(res: Response, req?: Request) {
   res.append(
     'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`
+    `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; ${getCookieAttributes(req)}`
   );
 }
 
@@ -535,7 +553,7 @@ export function createAuthService(getFirestoreDb: () => any = () => null) {
       }
       const payload = verifySessionToken(token);
       if (!payload || revokedJtis.has(payload.jti)) {
-        clearSessionCookie(res);
+        clearSessionCookie(res, req);
         return res.json({ authenticated: false, user: null });
       }
       let user = findAccountById(payload.sub);
@@ -544,7 +562,7 @@ export function createAuthService(getFirestoreDb: () => any = () => null) {
         user = findAccountById(payload.sub);
       }
       if (!user) {
-        clearSessionCookie(res);
+        clearSessionCookie(res, req);
         return res.json({ authenticated: false, user: null });
       }
       return res.json({ authenticated: true, user, token });
@@ -606,7 +624,7 @@ export function createAuthService(getFirestoreDb: () => any = () => null) {
 
         const publicUser = toPublicUser(newAdmin);
         const token = signSessionToken(publicUser);
-        setSessionCookie(res, token);
+        setSessionCookie(res, token, req);
         return res.status(201).json({ token, user: publicUser });
       } catch (err) {
         console.error('[Auth] bootstrap-admin error:', err);
@@ -674,7 +692,7 @@ export function createAuthService(getFirestoreDb: () => any = () => null) {
 
         const publicUser = toPublicUser(newAccount);
         const token = signSessionToken(publicUser);
-        setSessionCookie(res, token);
+        setSessionCookie(res, token, req);
         return res.status(201).json({ token, user: publicUser });
       } catch (err) {
         console.error('[Auth] register error:', err);
@@ -711,7 +729,7 @@ export function createAuthService(getFirestoreDb: () => any = () => null) {
             clearFailedAttempts(req);
             const adminUser = getEnvAdminUser();
             const token = signSessionToken(adminUser);
-            setSessionCookie(res, token);
+            setSessionCookie(res, token, req);
             return res.json({ token, user: adminUser });
           }
           recordFailedAttempt(req);
@@ -734,7 +752,7 @@ export function createAuthService(getFirestoreDb: () => any = () => null) {
         clearFailedAttempts(req);
         const publicUser = toPublicUser(account);
         const token = signSessionToken(publicUser);
-        setSessionCookie(res, token);
+        setSessionCookie(res, token, req);
         return res.json({ token, user: publicUser });
       } catch (err) {
         console.error('[Auth] login error:', err);
@@ -747,7 +765,7 @@ export function createAuthService(getFirestoreDb: () => any = () => null) {
       if (req.authTokenJti) {
         revokedJtis.set(req.authTokenJti, Date.now() + SESSION_TTL_MS);
       }
-      clearSessionCookie(res);
+      clearSessionCookie(res, req);
       return res.json({ success: true });
     });
 
@@ -837,7 +855,7 @@ export function createAuthService(getFirestoreDb: () => any = () => null) {
           revokedJtis.set(req.authTokenJti, Date.now() + SESSION_TTL_MS);
         }
         const freshToken = signSessionToken(updatedPublicUser);
-        setSessionCookie(res, freshToken);
+        setSessionCookie(res, freshToken, req);
 
         return res.json({ user: updatedPublicUser, token: freshToken });
       } catch (err) {
